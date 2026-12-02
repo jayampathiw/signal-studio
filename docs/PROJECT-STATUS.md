@@ -21,7 +21,7 @@
 
 ## 1. At-a-glance
 
-**Overall: ~83% by checkbox count** (509 / 611 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.17`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
+**Overall: ~83% by checkbox count** (510 / 611 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.17`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
 
 | Phase / track                      | %   | State | Summary                                                                                                 |
 | ---------------------------------- | --- | ----- | ------------------------------------------------------------------------------------------------------- |
@@ -35,7 +35,7 @@
 | P6 — Split & hand-over kit         | 0%  | ⬜    | Workspace split, examples/docs, licence + third-party notices, customer onboarding, SaaS ADR            |
 | Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                                   |
 | Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred          |
-| Track P — Policy File / asset refs | 85% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
+| Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
 
 **Milestones:** M0.5, M1, M4 done · M2, M3 partial · M5 not started · M0 superseded.
 
@@ -43,7 +43,7 @@
 
 **Owner-gated checks (on the next real posts):** P.21 — allow the R2 upload host in claude.ai, and run the first reel with a Drive-shared clip · P.20 — the first case-file reels on `v0.1.15` hold viewers past 0:01 (opening zoom, shot-1 title, larger captions/cards) · P.19 — scheduled Policy File reel goes live at `publishAt` with the hook-frame cover · P.16 — captions match the script, acronyms as one word · P2.1 — next AssembleX post has no voiceless stretch · M3 — a full AssembleX week on the VPS · Underdog publish credentials · A.0 — listen to the 9 beds and tag moods.
 
-**Engineering backlog:** Instagram publisher (blocked: no page has an IG business account linked) · Whisper captions for `stills-kenburns`/`shorts-916`/`run-local` · voiceless-stretch QA warning · P.8 sources (`stock`, `generate`, `inbox`, trigger-only) · dashboard tests, CI build, phone layout, drag-and-drop, music track on job detail · music layer 2 · worker image 4.81 GB vs 3 GB target · Kokoro JS/Py parity test · a database-free branch render mode (`ss run-local --manifest`) so test renders never touch production.
+**Engineering backlog:** Instagram publisher (blocked: no page has an IG business account linked) · voiceless-stretch QA warning · P.8 sources (`stock`, `generate`, `inbox`, trigger-only) · dashboard tests, CI build, phone layout, drag-and-drop, music track on job detail · music layer 2 · worker image 4.81 GB vs 3 GB target · Kokoro JS/Py parity test · a database-free branch render mode (`ss run-local --manifest`) so test renders never touch production.
 
 **Ops / risk:** GCP trial ends 2027-01-02 — move hosts (DigitalOcean) by mid-December · VPS disk (29 GB, ~7.5 GB per image; 14 GB free after the 2026-12-02 cleanup; `v0.1.16` fixed the per-render Remotion bundle leak and the worker's zombie Chrome processes) · golden CI step stalls on `r2.dev` downloads · Healthchecks/Sentry/Telegram skipped · secrets inventory not reconciled.
 

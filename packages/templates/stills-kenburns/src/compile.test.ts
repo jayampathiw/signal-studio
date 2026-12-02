@@ -204,7 +204,7 @@ test('compile: missing still image(s) for every cut throws a clear error', () =>
   );
 });
 
-test('compile: real caption chunks merge onto a scene as kenBurnsOverlays, offset by scene from_sec', () => {
+test('compile: real caption chunks merge onto a scene as kenBurnsOverlays, timed from the scene start', () => {
   const s = scene({
     scene_n: 1,
     from_tc: '0:10',
@@ -227,8 +227,8 @@ test('compile: real caption chunks merge onto a scene as kenBurnsOverlays, offse
   );
   const overlays = timeline.scenes[0].kenBurnsOverlays!;
   assert.equal(overlays.length, 1);
-  // fromSec (10) + chunk.at_sec (0)
-  assert.equal(overlays[0].atSec, 10);
+  // Scene-relative, not the shotlist's 0:10 — render-ffmpeg renders each scene from 0.
+  assert.equal(overlays[0].atSec, 0);
   assert.equal(overlays[0].words?.[0].text, 'Imagine');
 });
 

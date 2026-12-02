@@ -7,7 +7,6 @@ import type {
 import { mapAudioCue } from '@signal-studio/render-ffmpeg/map-audio-cues';
 
 import type { ParsedScene, ParsedShotlist } from './parsers/parse-shotlist-v2.ts';
-import { tcToSec } from './parsers/parse-shotlist-v2.ts';
 
 /**
  * P3.1 — the `stills-kenburns` template's `compile()`:
@@ -119,9 +118,10 @@ function mapGrade(grade: string | null): 'warm_amber' | 'cold_blue' | undefined 
   return undefined;
 }
 
+// Overlay times are scene-relative: render-ffmpeg builds each scene as its
+// own clip, starting at 0.
 function mergeCaptionOverlays(
   scene: ParsedScene,
-  fromSec: number,
   params: StillsKenburnsCompileParams,
 ): KenBurnsOverlay[] {
   if (params.noCaptionScenes?.has(scene.scene_n)) return [];
@@ -131,7 +131,7 @@ function mergeCaptionOverlays(
   return chunks.map((c) => ({
     format: 'tiered' as const,
     tier: 2 as const,
-    atSec: fromSec + c.at_sec,
+    atSec: c.at_sec,
     durationSec: c.duration_sec,
     words: c.words.map((w) => ({
       text: w.text,
@@ -223,8 +223,7 @@ export function compile(params: StillsKenburnsCompileParams): TimelineT {
       };
     });
 
-    const fromSec = tcToSec(scene.from_tc);
-    const overlays = mergeCaptionOverlays(scene, fromSec, params);
+    const overlays = mergeCaptionOverlays(scene, params);
 
     // mapAudioCue is a pure text→key lookup (no I/O), so compile() resolves
     // it directly rather than requiring the caller to pre-map every scene's

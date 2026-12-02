@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
-import { Manifest } from '@signal-studio/core/schemas';
+import { Manifest, type TimelineT } from '@signal-studio/core/schemas';
 import { compile as compileCarousel } from '@signal-studio/template-carousel/compile';
 import { compile as compileCaseFile } from '@signal-studio/template-case-file/compile';
 import { compile as compileClipsOverlay } from '@signal-studio/template-clips-overlay/compile';
@@ -824,6 +824,8 @@ test('runJob: stills-kenburns handler compiles, renders (real render-ffmpeg), an
       { hash: string; status: 'done' | 'failed'; outputs?: unknown }
     >();
 
+    const transcribed: string[] = [];
+    const rendered: TimelineT[] = [];
     const deps: RunJobDeps = {
       jobsRepo: {
         async getById() {
@@ -913,6 +915,14 @@ test('runJob: stills-kenburns handler compiles, renders (real render-ffmpeg), an
         await writeFile(wavPath, 'fake-wav-bytes');
         return { wavPath, durationSec: 3.0 };
       },
+      wordTimings: async ({ hintText }) => {
+        transcribed.push(hintText ?? '');
+        return (hintText ?? '').split(' ').map((text, i) => ({
+          text,
+          start: 0.2 + i * 0.25,
+          end: 0.4 + i * 0.25,
+        }));
+      },
       compileClipsOverlay: () => {
         throw new Error('compileClipsOverlay: not exercised by this stills-kenburns test');
       },
@@ -942,6 +952,7 @@ test('runJob: stills-kenburns handler compiles, renders (real render-ffmpeg), an
         throw new Error('render (remotion): not exercised by this stills-kenburns test');
       },
       renderFfmpeg: async (timeline, opts) => {
+        rendered.push(timeline);
         await mkdir(opts.outputDir, { recursive: true });
         const outputPath = path.join(opts.outputDir, `${timeline.contentId}.mp4`);
         await writeFile(outputPath, 'fake-mp4-bytes');
@@ -979,6 +990,25 @@ test('runJob: stills-kenburns handler compiles, renders (real render-ffmpeg), an
     await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
 
     assert.deepEqual(statusUpdates, ['queued', 'dispatched', 'running', 'delivered']);
+
+    // Each narrated scene is captioned from its own audio, script words on
+    // Whisper's timing, as lines placed at the scene's start.
+    assert.deepEqual(transcribed, [
+      'Imagine you are twenty-six years old.',
+      'He was the best in the world, briefly.',
+    ]);
+    const [s1, s2] = rendered[0]!.scenes;
+    assert.deepEqual(
+      s1!.kenBurnsOverlays!.flatMap((o) => o.words!.map((w) => w.text)),
+      ['Imagine', 'you', 'are', '26', 'years', 'old.'],
+    );
+    assert.equal(s1!.kenBurnsOverlays![0]!.atSec, 0.2);
+    assert.equal(s1!.kenBurnsOverlays![0]!.words![0]!.offsetStartSec, 0);
+    assert.deepEqual(
+      s2!.kenBurnsOverlays!.map((o) => o.words!.map((w) => w.text).join(' ')),
+      ['He was the best in the world,', 'briefly.'],
+    );
+    assert.equal(s2!.kenBurnsOverlays![0]!.atSec, 0.2);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -1015,6 +1045,12 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
             hook: { amber_word: 'hook' },
           },
           { image: 'S02-A', motion: 'hold', target_duration_sec: 2 },
+          {
+            image: 'S02-A',
+            motion: 'push',
+            vo: 'Twenty-one shots faced. One miss decided it.',
+            target_duration_sec: 3,
+          },
           {
             end_card_v2: true,
             title: 'Underdog',
@@ -1053,6 +1089,8 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
       { hash: string; status: 'done' | 'failed'; outputs?: unknown }
     >();
 
+    const transcribed: string[] = [];
+    const rendered: TimelineT[] = [];
     const deps: RunJobDeps = {
       jobsRepo: {
         async getById() {
@@ -1142,6 +1180,14 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
         await writeFile(wavPath, 'fake-wav-bytes');
         return { wavPath, durationSec: 2.5 };
       },
+      wordTimings: async ({ hintText }) => {
+        transcribed.push(hintText ?? '');
+        return (hintText ?? '').split(' ').map((text, i) => ({
+          text,
+          start: 0.2 + i * 0.25,
+          end: 0.4 + i * 0.25,
+        }));
+      },
       compileClipsOverlay: () => {
         throw new Error('compileClipsOverlay: not exercised by this shorts-916 test');
       },
@@ -1171,6 +1217,7 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
         throw new Error('render (remotion): not exercised by this shorts-916 test');
       },
       renderFfmpeg: async (timeline, opts) => {
+        rendered.push(timeline);
         await mkdir(opts.outputDir, { recursive: true });
         const outputPath = path.join(opts.outputDir, `${timeline.contentId}.mp4`);
         await writeFile(outputPath, 'fake-mp4-bytes');
@@ -1208,6 +1255,18 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
     await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
 
     assert.deepEqual(statusUpdates, ['queued', 'dispatched', 'running', 'delivered']);
+
+    // Only the plain narrated scene is transcribed: the hook draws its own
+    // text and the end card has none.
+    assert.deepEqual(transcribed, ['Twenty-one shots faced. One miss decided it.']);
+    const scenes = rendered[0]!.scenes;
+    assert.ok(scenes[0]!.kenBurnsOverlays!.every((o) => o.format !== 'tiered' || o.tier !== 2));
+    const narrated = scenes[2]!;
+    assert.deepEqual(
+      narrated.kenBurnsOverlays!.map((o) => o.words!.map((w) => w.text).join(' ')),
+      ['21 shots faced.', 'One miss decided it.'],
+    );
+    assert.equal(narrated.kenBurnsOverlays![0]!.atSec, 0.2);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

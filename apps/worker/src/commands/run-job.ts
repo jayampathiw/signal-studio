@@ -50,7 +50,10 @@ import type {
   ResolvedSceneVo,
   ShortsCompileParams,
 } from '@signal-studio/template-shorts-916/compile';
-import type { StillsKenburnsCompileParams } from '@signal-studio/template-stills-kenburns/compile';
+import type {
+  CaptionWordChunk,
+  StillsKenburnsCompileParams,
+} from '@signal-studio/template-stills-kenburns/compile';
 import type { ParsedShotlist } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
 
 import {
@@ -59,7 +62,12 @@ import {
   recordAssetProofs,
   type DrawProof,
 } from '../assets-review.ts';
-import { scriptTimedWords, tidyCaptionWords } from '../caption-words.ts';
+import {
+  captionChunks,
+  narrationCaptionWords,
+  stillsCaptionChunks,
+  type CaptionChunkT,
+} from '../caption-words.ts';
 import type { Logger } from '../logger.ts';
 import { resolveMusicBed } from '../music.ts';
 import { resolveShotSources } from '../sources.ts';
@@ -114,14 +122,9 @@ const OUTPUT_TO_PLATFORM: Record<string, string> = {
  * returns `Record<outputId, TimelineT>`) that the render/upload/QA/publish
  * pipeline below runs identically regardless of which handler produced it.
  *
- * **Real Whisper transcription is wired for `case-file` only**
- * (`narrationWordTimings()`). `stills-kenburns`/`shorts-916`'s own
- * `compile()` also accept a real-transcript resolver
- * (`transcribedWords`/`sceneCaptions`) but still take the fallback path of
- * the authored caption/script text. Building a reusable `captions`/whisper
- * stage is real, separate scope; P3.1/P3.2/P3.3's own original real
- * verifications exercised the real-transcript path by hand, outside a real
- * job, which is what those templates' own tracker entries already record.
+ * **On-video captions** come from each narrated scene's TTS audio
+ * (`narrationCaptionWords()`: the script's words, timed by Whisper) for
+ * `case-file`, `stills-kenburns` and `shorts-916`.
  *
  * **Real gap this surfaces, not silently worked around**: there is no
  * "upload a job's raw assets" step anywhere yet except this command's own
@@ -548,29 +551,30 @@ async function narrationWordTimings(
   durations: Record<string, number>,
   voDir: string,
 ): Promise<Record<string, WordTimingT[]>> {
-  const { deps, logger, job } = ctx;
   const out: Record<string, WordTimingT[]> = {};
   for (const scene of scenes) {
     const durationSec = durations[scene.id];
     if (durationSec === undefined || !scene.narrationText) continue;
-    let words: WordTimingT[] = [];
-    if (deps.wordTimings) {
-      words = await deps
-        .wordTimings({
-          wavPath: path.join(voDir, `${scene.id}.wav`),
-          hintText: scene.narrationText,
-        })
-        .catch((err: unknown) => {
-          logger.error(`captions: transcription failed for ${scene.id}, using even timing`, {
-            jobId: job.id,
-            error: String(err),
-          });
-          return [];
-        });
-    }
-    out[scene.id] = tidyCaptionWords(scriptTimedWords(scene.narrationText, words, durationSec));
+    out[scene.id] = await sceneCaptionWords(ctx, scene.id, {
+      wavPath: path.join(voDir, `${scene.id}.wav`),
+      text: scene.narrationText,
+      durationSec,
+    });
   }
   return out;
+}
+
+function sceneCaptionWords(
+  ctx: TemplateHandlerCtx,
+  sceneId: string,
+  narration: { wavPath: string; text: string; durationSec: number },
+): Promise<WordTimingT[]> {
+  return narrationCaptionWords(ctx.deps.wordTimings, narration, (err) =>
+    ctx.logger.error(`captions: transcription failed for ${sceneId}, using even timing`, {
+      jobId: ctx.job.id,
+      error: String(err),
+    }),
+  );
 }
 
 // ---- stills-kenburns ----
@@ -623,6 +627,18 @@ const stillsKenburnsHandler: TemplateHandler = {
     const stageOutputs = await runner.run(stageJob);
     const ttsOut = stageOutputs.get('tts:') as { durations: Record<string, number> } | undefined;
 
+    const sceneCaptions: Record<string, CaptionWordChunk[]> = {};
+    for (const { id, voiceover_text } of ttsShots) {
+      const durationSec = ttsOut?.durations[id];
+      if (durationSec === undefined) continue;
+      const words = await sceneCaptionWords(ctx, id, {
+        wavPath: path.join(tmpDir, 'vo', `${id}.wav`),
+        text: voiceover_text,
+        durationSec,
+      });
+      sceneCaptions[id] = stillsCaptionChunks(words);
+    }
+
     const timelines: Record<string, TimelineT> = {};
     for (const outputId of resolvedJob.outputs) {
       timelines[outputId] = deps.compileStillsKenburns({
@@ -635,6 +651,7 @@ const stillsKenburnsHandler: TemplateHandler = {
             ? path.join(tmpDir, 'vo', `S${pad2(sceneN)}.wav`)
             : null,
         voDurationSec: (sceneN) => ttsOut!.durations[`S${pad2(sceneN)}`],
+        sceneCaptions,
       });
     }
     return { timelines, engine: 'ffmpeg' };
@@ -765,6 +782,23 @@ const shorts916Handler: TemplateHandler = {
       }
     }
 
+    // Hook scenes and the end card draw their own text; every other voiced
+    // scene gets captions. A vo_parts scene is timed on its paused audio, so
+    // part 2's words land after the pause.
+    const sceneCaptions: Record<number, CaptionChunkT[]> = {};
+    for (let i = 0; i < config.scenes.length; i++) {
+      const scene = config.scenes[i];
+      const vo = sceneVo[i + 1];
+      if (!vo || scene.hook || scene.end_card_v2) continue;
+      const text = scene.vo_parts ? scene.vo_parts.join(' ') : (scene.vo ?? '');
+      const words = await sceneCaptionWords(ctx, `scene ${i + 1}`, {
+        wavPath: vo.path,
+        text,
+        durationSec: vo.durationSec,
+      });
+      sceneCaptions[i + 1] = captionChunks(words);
+    }
+
     const timelines: Record<string, TimelineT> = {};
     for (const outputId of resolvedJob.outputs) {
       timelines[outputId] = deps.compileShorts916({
@@ -776,11 +810,7 @@ const shorts916Handler: TemplateHandler = {
           return resolved;
         },
         sceneVo,
-        // Real Whisper transcription isn't wired into a real job this pass
-        // (see this file's own header) — compile() renders a hook scene's
-        // overlay from its own script text either way, and simply omits
-        // word-synced caption overlays for a non-hook scene when this is
-        // left empty.
+        sceneCaptions,
       });
     }
     return { timelines, engine: 'ffmpeg' };

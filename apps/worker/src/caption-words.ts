@@ -1,4 +1,4 @@
-import type { WordTimingT } from '@signal-studio/providers/contracts';
+import type { CaptionsProvider, WordTimingT } from '@signal-studio/providers/contracts';
 
 /**
  * Cleans up word timings before they become on-video captions (P.11).
@@ -343,4 +343,71 @@ function numbersToFigures(words: WordTimingT[]): WordTimingT[] {
     i = consumed;
   }
   return out;
+}
+
+/**
+ * A narration's words as they should appear on screen: the script's words,
+ * timed by Whisper when a captions provider is given (else, or when it
+ * fails, spread evenly over the audio), then tidied.
+ */
+export async function narrationCaptionWords(
+  wordTimings: CaptionsProvider['wordTimings'] | undefined,
+  narration: { wavPath: string; text: string; durationSec: number },
+  onError: (err: unknown) => void,
+): Promise<WordTimingT[]> {
+  let heard: WordTimingT[] = [];
+  if (wordTimings) {
+    heard = await wordTimings({ wavPath: narration.wavPath, hintText: narration.text }).catch(
+      (err: unknown) => {
+        onError(err);
+        return [];
+      },
+    );
+  }
+  return tidyCaptionWords(scriptTimedWords(narration.text, heard, narration.durationSec));
+}
+
+export type CaptionChunkT = { start: number; end: number; words: WordTimingT[] };
+
+/**
+ * Groups timed words into on-screen caption lines for the ffmpeg templates:
+ * a line ends at a clause mark or after `maxWords`, and stays up `tailPad`
+ * past its last word unless the next line starts sooner — the same rule as
+ * render-ffmpeg's `chunkCaptions()`, which the original scripts used.
+ */
+export function captionChunks(
+  words: WordTimingT[],
+  { maxWords = 8, tailPad = 0.3 }: { maxWords?: number; tailPad?: number } = {},
+): CaptionChunkT[] {
+  const chunks: CaptionChunkT[] = [];
+  let cur: WordTimingT[] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    chunks.push({ start: cur[0]!.start, end: cur[cur.length - 1]!.end, words: cur });
+    cur = [];
+  };
+  for (const w of words) {
+    cur.push(w);
+    if (/[,.!?;:—-]$/.test(w.text) || cur.length >= maxWords) flush();
+  }
+  flush();
+  for (let i = 0; i < chunks.length; i++) {
+    const nextStart = chunks[i + 1]?.start ?? Infinity;
+    chunks[i]!.end = Math.min(chunks[i]!.end + tailPad, nextStart);
+  }
+  return chunks;
+}
+
+// stills-kenburns' compile() takes each line's word times relative to the
+// line's own start.
+export function stillsCaptionChunks(words: WordTimingT[]) {
+  return captionChunks(words).map((c) => ({
+    at_sec: c.start,
+    duration_sec: c.end - c.start,
+    words: c.words.map((w) => ({
+      text: w.text,
+      offset_start: w.start - c.start,
+      offset_end: w.end - c.start,
+    })),
+  }));
 }
