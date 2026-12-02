@@ -163,6 +163,14 @@ recreated all 4 containers (adding the second `--env-file` changed every
 service's computed config hash) — `queue-db`'s named volume was untouched,
 so no queue state was lost.
 
+**A release that also changes `compose.prod.yml`:** Watchtower keeps each
+container's old config, so the new compose file only takes effect through
+`docker compose up -d`. Stop Watchtower first (`docker stop
+signal-studio-watchtower-1`), push the tag, `pull` + `up -d` by hand, then
+start it again. On 2026-12-02 (`v0.1.16`) the two raced and left the api
+running as `<id>_signal-studio-api-1`, a name Watchtower never matches;
+`up -d --force-recreate --no-deps api` put it back.
+
 ## Secrets (P4.4, 2026-09-26)
 
 **Real inventory, not assumed** — every secret name below was cross-checked
