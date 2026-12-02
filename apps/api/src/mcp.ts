@@ -164,7 +164,8 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
     'presign_upload',
     {
       title: 'Presign upload',
-      description: 'Get a presigned upload URL for a shot asset on a job.',
+      description:
+        'Get a presigned upload URL for a shot asset on a job. If you can\'t reach the URL it returns, put a public link to the file in the shot\'s source.url instead — a Google Drive or Dropbox share link works when shared as "Anyone with the link".',
       inputSchema: {
         id: z.string().min(1),
         shotId: z.string().min(1),
