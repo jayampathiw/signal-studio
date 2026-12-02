@@ -55,7 +55,7 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
     {
       title: 'Get job',
       description:
-        'Fetch a single job by id. `media` lists its rendered video links, assets_review proof images and published post links.',
+        'Fetch a single job by id. `media` lists its rendered video links, assets_review proof images and published post links. `warnings` lists what QA flagged without failing the job (e.g. a long stretch with no narration) — mention them to the owner at review.',
       inputSchema: { id: z.string().min(1) },
     },
     async ({ id }) => {
@@ -64,7 +64,12 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
         return { content: [{ type: 'text', text: 'Job not found' }], isError: true };
       }
       const media = summarizeMedia(await deps.createArtifactsRepo(orgId).listForJob(id));
-      return { content: [{ type: 'text', text: JSON.stringify({ ...job, media }) }] };
+      const warnings = (await deps.createJobStagesRepo(orgId).listForJob(id)).flatMap((s) =>
+        (s.warnings ?? []).map(
+          (w) => `${s.stage_name}${s.output_id ? ` (${s.output_id})` : ''}: ${w}`,
+        ),
+      );
+      return { content: [{ type: 'text', text: JSON.stringify({ ...job, media, warnings }) }] };
     },
   );
 

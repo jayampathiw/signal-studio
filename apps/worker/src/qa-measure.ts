@@ -83,6 +83,22 @@ export async function detectBlackFrames(mp4Path: string): Promise<QaBlackSegment
   return segments;
 }
 
+/** Length of an audio (or any media) file, in seconds. */
+export async function audioDurationSec(filePath: string): Promise<number> {
+  const { stdout } = await execFileAsync('ffprobe', [
+    '-v',
+    'error',
+    '-show_entries',
+    'format=duration',
+    '-of',
+    'csv=p=0',
+    filePath,
+  ]);
+  const sec = Number(stdout.trim());
+  if (!Number.isFinite(sec)) throw new Error(`audioDurationSec: no duration for ${filePath}`);
+  return sec;
+}
+
 /** Mean luma (`signalstats` YAVG, 0–255) of the first frame. */
 export async function firstFrameLuma(mp4Path: string): Promise<number> {
   const { stderr } = await execFileAsync('ffmpeg', [

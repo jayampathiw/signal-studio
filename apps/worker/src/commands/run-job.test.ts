@@ -1139,7 +1139,7 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
                 storage: 'local',
                 publish: 'facebook',
               },
-              qa: { targetLufs: -14, maxTruePeakDb: -1.0, visionCheck: false },
+              qa: { targetLufs: -14, maxTruePeakDb: -1.0, visionCheck: false, maxVoicelessSec: 2 },
             },
           };
         },
@@ -1180,6 +1180,7 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
         await writeFile(wavPath, 'fake-wav-bytes');
         return { wavPath, durationSec: 2.5 };
       },
+      audioDurationSec: async () => 2.5,
       wordTimings: async ({ hintText }) => {
         transcribed.push(hintText ?? '');
         return (hintText ?? '').split(' ').map((text, i) => ({
@@ -1267,6 +1268,14 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
       ['21 shots faced.', 'One miss decided it.'],
     );
     assert.equal(narrated.kenBurnsOverlays![0]!.atSec, 0.2);
+
+    // Hook 0–3 s (voice to 2.5 s), a silent 2 s scene, then narration again
+    // at 5 s: 2.5 s with no voice, over this project's 2 s limit. The end
+    // card is meant to be silent and doesn't count.
+    const qa = stageStore.get('qa:fb') as { warnings?: string[] } | undefined;
+    assert.deepEqual(qa?.warnings, [
+      "voicelessStretch: 1 stretch(es) with no narration over 2s: 2.5–5.0s (2.5s) — dead air; check that shot's length against its voiceover",
+    ]);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

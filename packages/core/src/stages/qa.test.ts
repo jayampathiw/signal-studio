@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createQaStage, QaFailedError, type QaExpected, type QaMeasurement } from './qa.ts';
+import {
+  createQaStage,
+  QaFailedError,
+  voicelessStretches,
+  type QaExpected,
+  type QaMeasurement,
+} from './qa.ts';
 import type { Job } from '../runner/index.ts';
 
 const job: Job = { id: 'job-1', workDir: '/tmp/job-1', manifest: { outputs: ['fb'] } };
@@ -221,4 +227,72 @@ test('qa stage: a near-black first frame fails when checkFirstFrame is set', asy
   const off = await stage(16, false).run({ job, outputId: 'fb', cancelled: () => false });
   const offChecks = (off?.outputs as { checks: Array<{ name: string }> }).checks;
   assert.ok(!offChecks.some((c) => c.name === 'firstFrame'));
+});
+
+test('voicelessStretches: gaps before, between and after narration, minus quiet windows', () => {
+  assert.deepEqual(
+    voicelessStretches({
+      narration: [
+        { startSec: 0.5, endSec: 4 },
+        { startSec: 12, endSec: 15 },
+        { startSec: 3, endSec: 6 },
+      ],
+      quiet: [{ startSec: 18, endSec: 22 }],
+      endSec: 25,
+    }),
+    [
+      { startSec: 0, endSec: 0.5 },
+      { startSec: 6, endSec: 12 },
+      { startSec: 15, endSec: 18 },
+      { startSec: 22, endSec: 25 },
+    ],
+  );
+  // A quiet window covering a whole gap removes it.
+  assert.deepEqual(
+    voicelessStretches({
+      narration: [
+        { startSec: 0, endSec: 3 },
+        { startSec: 8, endSec: 10 },
+      ],
+      quiet: [{ startSec: 3, endSec: 8 }],
+      endSec: 10,
+    }),
+    [],
+  );
+});
+
+test('qa stage: a long stretch without narration warns (dead air), naming where', async () => {
+  // The pearl post (job 6b32f136): 33–45 s with no voice after the last line.
+  const voice = {
+    narration: [
+      { startSec: 0.3, endSec: 7.8 },
+      { startSec: 12, endSec: 17 },
+      { startSec: 22, endSec: 33 },
+    ],
+    quiet: [],
+    endSec: 45.4,
+  };
+  const stage = createQaStage({
+    measure: async () => goodMeasurement,
+    detectBlackFrames: async () => [],
+    expected: () => ({ ...goodExpected, voice }),
+  });
+  const result = await stage.run({ job, outputId: 'fb', cancelled: () => false });
+  assert.equal(result?.warnings?.length, 1);
+  assert.match(
+    result!.warnings![0]!,
+    /^voicelessStretch: 3 stretch\(es\) with no narration over 4s: 7\.8–12\.0s \(4\.2s\)/,
+  );
+  assert.match(result!.warnings![0]!, /33\.0–45\.4s \(12\.4s\)/);
+
+  const tolerant = createQaStage({
+    measure: async () => goodMeasurement,
+    detectBlackFrames: async () => [],
+    expected: () => ({ ...goodExpected, voice }),
+    maxVoicelessSec: 15,
+  });
+  const ok = await tolerant.run({ job, outputId: 'fb', cancelled: () => false });
+  assert.deepEqual(ok?.warnings, []);
+  const checks = (ok?.outputs as { checks: Array<{ name: string; status: string }> }).checks;
+  assert.equal(checks.find((c) => c.name === 'voicelessStretch')?.status, 'pass');
 });

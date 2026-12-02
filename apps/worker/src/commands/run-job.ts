@@ -12,7 +12,9 @@ import { createPublishStage, type PublishFn } from '@signal-studio/core/stages/p
 import {
   createQaStage,
   type QaBlackSegment,
+  type QaExpected,
   type QaMeasurement,
+  type QaWindow,
 } from '@signal-studio/core/stages/qa';
 import { createTtsStage, type TtsSynthesiser } from '@signal-studio/core/stages/tts';
 import {
@@ -224,6 +226,9 @@ export type RunJobDeps = {
   // JPEG. Both only used for `case-file` outputs; omitted in tests that
   // don't cover them.
   firstFrameLuma?: (localPath: string) => Promise<number>;
+  // Length of a narration file, for QA's voiceless-stretch check; omitted in
+  // tests that don't cover it (the check is then skipped).
+  audioDurationSec?: (localPath: string) => Promise<number>;
   extractFrame?: (localPath: string, atSec: number, outPath: string) => Promise<void>;
   // Only ever called when `project.qa.visionCheck` is true — omitted from
   // most jobs' path entirely, not just short-circuited, so a missing
@@ -1478,6 +1483,7 @@ async function runLoadedJob(
         highlights: Array<{ x: number; y: number; width: number; height: number }>;
         ignoreBlackAfterSec?: number;
         checkFirstFrame?: boolean;
+        voice?: QaExpected['voice'];
       }
     > = {};
     for (const [outputId, timeline] of Object.entries(timelines)) {
@@ -1532,6 +1538,16 @@ async function runLoadedJob(
         // A case-file reel's first frame is its fallback cover: it must be
         // drawn, not the start of a fade from black.
         checkFirstFrame: timeline.template === 'case-file',
+        voice: deps.audioDurationSec
+          ? await narrationWindows(timeline, deps.audioDurationSec).catch((err: unknown) => {
+              logger.error('qa: could not measure narration, skipping the voiceless check', {
+                jobId: job.id,
+                outputId,
+                error: String(err),
+              });
+              return undefined;
+            })
+          : undefined,
       };
       const key = `jobs/${job.id}/rendered/${outputId}.mp4`;
       const { url } = await storage.put({ localPath, key });
@@ -1586,8 +1602,10 @@ async function runLoadedJob(
             highlights: outputExpected[outputId].highlights,
             ignoreBlackAfterSec: outputExpected[outputId].ignoreBlackAfterSec,
             checkFirstFrame: outputExpected[outputId].checkFirstFrame,
+            voice: outputExpected[outputId].voice,
           };
         },
+        maxVoicelessSec: project.qa.maxVoicelessSec,
         visionCheck:
           project.qa.visionCheck && deps.visionCheck
             ? (outputId) => deps.visionCheck!(outputLocalPaths[outputId])
@@ -1651,4 +1669,30 @@ async function runLoadedJob(
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+}
+
+// When each scene's narration plays, for QA's voiceless-stretch check. A
+// scene's narration starts at its `voStartSec` (clips-overlay, compilation)
+// or its start (every other template). Title plates and end cards are meant
+// to be silent. Compilation title plates overlap the next episode by 0.2 s;
+// too small to matter here.
+async function narrationWindows(
+  timeline: TimelineT,
+  durationOf: (localPath: string) => Promise<number>,
+): Promise<QaExpected['voice']> {
+  const narration: QaWindow[] = [];
+  const quiet: QaWindow[] = [];
+  let start = 0;
+  for (const scene of timeline.scenes) {
+    const end = start + scene.durationSecs;
+    if (scene.sceneType === 'title' || scene.endCard) {
+      quiet.push({ startSec: start, endSec: end });
+    } else if (scene.narrationPath) {
+      const from = start + (scene.voStartSec ?? 0);
+      const length = await durationOf(scene.narrationPath);
+      narration.push({ startSec: from, endSec: Math.min(end, from + length) });
+    }
+    start = end;
+  }
+  return narration.length ? { narration, quiet, endSec: start } : undefined;
 }
