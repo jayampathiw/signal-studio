@@ -66,6 +66,9 @@ services:
   worker:
     image: ghcr.io/${GHCR_OWNER}/signal-studio-worker:prod
     restart: always
+    # tini as PID 1. Without it Node is PID 1 and never reaps Remotion's exited
+    # chrome-headless children — 136 zombies had piled up by 2026-12-02.
+    init: true
     command:
       [
         'worker',
@@ -83,6 +86,7 @@ services:
   api:
     image: ghcr.io/${GHCR_OWNER}/signal-studio-worker:prod
     restart: always
+    init: true
     entrypoint: ['node', '--experimental-strip-types']
     command: ['apps/api/src/index.ts']
     ports:
