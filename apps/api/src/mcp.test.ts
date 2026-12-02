@@ -472,3 +472,32 @@ test('the server advertises the 5 planned tools plus queue_job and get_review_me
     'queue_job',
   ]);
 });
+
+test("get_job lists its stages' QA warnings", async () => {
+  const deps = fakeDeps();
+  deps.createJobStagesRepo = () =>
+    ({
+      listRecent: async () => [],
+      listForJob: async () => [
+        { stage_name: 'tts', output_id: '', status: 'done', warnings: null },
+        {
+          stage_name: 'qa',
+          output_id: 'fb',
+          status: 'done',
+          warnings: [
+            'voicelessStretch: 1 stretch(es) with no narration over 4s: 33.0–45.4s (12.4s)',
+          ],
+        },
+      ],
+    }) as never;
+  const client = await connectedClient(deps, ORG_ID);
+  const created = await client.callTool({
+    name: 'create_job',
+    arguments: { projectSlug: 'test-project', manifest: validManifest() },
+  });
+  const job = JSON.parse(firstText(created as never));
+  const result = await client.callTool({ name: 'get_job', arguments: { id: job.id } });
+  assert.deepEqual(JSON.parse(firstText(result as never)).warnings, [
+    'qa (fb): voicelessStretch: 1 stretch(es) with no narration over 4s: 33.0–45.4s (12.4s)',
+  ]);
+});

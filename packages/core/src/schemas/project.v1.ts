@@ -53,6 +53,9 @@ export const ProjectQa = z.object({
   targetLufs: z.number().default(-14),
   maxTruePeakDb: z.number().default(-1.0),
   visionCheck: z.boolean().default(false),
+  // Longest stretch without narration before QA warns (dead air, P2.1);
+  // the qa stage's own default (4 s) applies when unset.
+  maxVoicelessSec: z.number().positive().optional(),
 });
 
 export const Project = z.object({

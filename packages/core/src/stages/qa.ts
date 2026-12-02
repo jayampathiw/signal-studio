@@ -68,7 +68,13 @@ export type QaExpected = {
   // The first frame must be drawn (it's what a feed shows before playback,
   // and the cover when none is set): fail when its mean luma is near-black.
   checkFirstFrame?: boolean;
+  // When narration plays, and the stretches meant to be silent (title
+  // plates, end cards), in output seconds up to `endSec`, the end of the
+  // narrated content. Omitted for an output with no narration.
+  voice?: { narration: QaWindow[]; quiet: QaWindow[]; endSec: number };
 };
+
+export type QaWindow = { startSec: number; endSec: number };
 
 const IGNORE_BLACK_TOLERANCE_SEC = 0.1;
 
@@ -90,6 +96,7 @@ export type QaStageOptions = {
   lufsWarnTolerance?: number;
   blackFrameFailSec?: number;
   safeZoneMargin?: number;
+  maxVoicelessSec?: number;
 };
 
 export class QaFailedError extends Error {
@@ -102,6 +109,7 @@ export function createQaStage(opts: QaStageOptions): StageDefinition {
   const lufsTol = opts.lufsWarnTolerance ?? 8;
   const blackFailSec = opts.blackFrameFailSec ?? 0.5;
   const margin = opts.safeZoneMargin ?? 0.06;
+  const maxVoiceless = opts.maxVoicelessSec ?? 4;
   // Limited-range video black is 16; the darkest real case-file opener (the
   // navy #1E3A5F background) reads ~58.
   const minLuma = opts.firstFrameMinLuma ?? 24;
@@ -218,6 +226,27 @@ export function createQaStage(opts: QaStageOptions): StageDefinition {
         );
       }
 
+      if (expected.voice?.narration.length) {
+        const long = voicelessStretches(expected.voice).filter(
+          (w) => w.endSec - w.startSec > maxVoiceless,
+        );
+        const fmt = (w: QaWindow) =>
+          `${w.startSec.toFixed(1)}–${w.endSec.toFixed(1)}s (${(w.endSec - w.startSec).toFixed(1)}s)`;
+        checks.push(
+          long.length
+            ? {
+                name: 'voicelessStretch',
+                status: 'warn',
+                detail: `${long.length} stretch(es) with no narration over ${maxVoiceless}s: ${long.slice(0, 3).map(fmt).join(', ')} — dead air; check that shot's length against its voiceover`,
+              }
+            : {
+                name: 'voicelessStretch',
+                status: 'pass',
+                detail: `no stretch without narration over ${maxVoiceless}s`,
+              },
+        );
+      }
+
       const unsafe = expected.highlights.filter(
         (h) =>
           h.x < margin || h.y < margin || h.x + h.width > 1 - margin || h.y + h.height > 1 - margin,
@@ -261,4 +290,36 @@ export function createQaStage(opts: QaStageOptions): StageDefinition {
       return { outputs: { checks }, warnings };
     },
   };
+}
+
+/**
+ * The stretches of an output with no narration: the gaps before, between
+ * and after the narration windows, up to `endSec`, minus the parts meant to
+ * be silent (`quiet`).
+ */
+export function voicelessStretches(voice: {
+  narration: QaWindow[];
+  quiet: QaWindow[];
+  endSec: number;
+}): QaWindow[] {
+  const gaps: QaWindow[] = [];
+  let cursor = 0;
+  for (const w of [...voice.narration].sort((a, b) => a.startSec - b.startSec)) {
+    if (w.startSec > cursor) gaps.push({ startSec: cursor, endSec: w.startSec });
+    cursor = Math.max(cursor, w.endSec);
+  }
+  if (voice.endSec > cursor) gaps.push({ startSec: cursor, endSec: voice.endSec });
+
+  const quiet = [...voice.quiet].sort((a, b) => a.startSec - b.startSec);
+  const out: QaWindow[] = [];
+  for (const gap of gaps) {
+    let start = gap.startSec;
+    for (const q of quiet) {
+      if (q.endSec <= start || q.startSec >= gap.endSec) continue;
+      if (q.startSec > start) out.push({ startSec: start, endSec: q.startSec });
+      start = Math.max(start, q.endSec);
+    }
+    if (gap.endSec > start) out.push({ startSec: start, endSec: gap.endSec });
+  }
+  return out;
 }
