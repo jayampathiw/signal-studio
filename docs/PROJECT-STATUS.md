@@ -23,19 +23,19 @@
 
 **Overall: ~84% by checkbox count** (511 / 611 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.17`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
 
-| Phase / track                      | %   | State | Summary                                                                                                 |
-| ---------------------------------- | --- | ----- | ------------------------------------------------------------------------------------------------------- |
-| P0.8 — Pilot bridge                | 94% | ✅    | Closed in practice — the engine replaced the bridge (retired 2026-09-29)                                |
-| P0 — Safety net & hygiene          | 92% | ✅    | Leftovers are flagged deliberate deviations, not open work                                              |
-| P1 — Core domain / IR              | 98% | ✅    | Only the `n/a` production gate left                                                                     |
-| P2 — `clips-overlay` + M1 runtime  | 89% | 🔄    | Live for AssembleX; dead-air fix awaits a real-post check; QA now warns on voiceless stretches          |
-| P3 — Remaining templates/providers | 94% | ✅    | All 6 templates run; Underdog can't publish (no credentials)                                            |
-| P4 — Worker hardening/deploy       | 91% | 🔄    | Production worker + API on the VPS, `:prod` releases; full AssembleX week and monitoring still open     |
-| P5 — Dashboard rebuild             | 80% | 🔄    | Operates real jobs end to end; no unit tests, not in CI, phone layout unchecked                         |
-| P6 — Split & hand-over kit         | 0%  | ⬜    | Workspace split, examples/docs, licence + third-party notices, customer onboarding, SaaS ADR            |
-| Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                                   |
-| Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred          |
-| Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
+| Phase / track                      | %   | State | Summary                                                                                             |
+| ---------------------------------- | --- | ----- | --------------------------------------------------------------------------------------------------- |
+| P0.8 — Pilot bridge                | 94% | ✅    | Closed in practice — the engine replaced the bridge (retired 2026-09-29)                            |
+| P0 — Safety net & hygiene          | 92% | ✅    | Leftovers are flagged deliberate deviations, not open work                                          |
+| P1 — Core domain / IR              | 98% | ✅    | Only the `n/a` production gate left                                                                 |
+| P2 — `clips-overlay` + M1 runtime  | 89% | 🔄    | Live for AssembleX; dead-air fix awaits a real-post check; QA now warns on voiceless stretches      |
+| P3 — Remaining templates/providers | 94% | ✅    | All 6 templates run; Underdog can't publish (no credentials)                                        |
+| P4 — Worker hardening/deploy       | 91% | 🔄    | Production worker + API on the VPS, `:prod` releases; full AssembleX week and monitoring still open |
+| P5 — Dashboard rebuild             | 80% | 🔄    | Operates real jobs end to end; no unit tests, not in CI, phone layout unchecked                     |
+| P6 — Split & hand-over kit         | 0%  | ⬜    | Workspace split, examples/docs, licence + third-party notices, customer onboarding, SaaS ADR        |
+| Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                               |
+| Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred      |
+| Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones         |
 
 **Milestones:** M0.5, M1, M4 done · M2, M3 partial · M5 not started · M0 superseded.
 
