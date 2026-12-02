@@ -21,7 +21,7 @@
 
 ## 1. At-a-glance
 
-**Overall: ~84% by checkbox count** (504.5 / 604 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.15`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
+**Overall: ~84% by checkbox count** (506.5 / 606 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.16`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
 
 | Phase / track                      | %   | State | Summary                                                                                                 |
 | ---------------------------------- | --- | ----- | ------------------------------------------------------------------------------------------------------- |
@@ -35,7 +35,7 @@
 | P6 — Split & hand-over kit         | 0%  | ⬜    | Workspace split, examples/docs, licence + third-party notices, customer onboarding, SaaS ADR            |
 | Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                                   |
 | Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred          |
-| Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
+| Track P — Policy File / asset refs | 87% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
 
 **Milestones:** M0.5, M1, M4 done · M2, M3 partial · M5 not started · M0 superseded.
 
@@ -45,7 +45,7 @@
 
 **Engineering backlog:** Instagram publisher (blocked: no page has an IG business account linked) · Whisper captions for `stills-kenburns`/`shorts-916`/`run-local` · voiceless-stretch QA warning · P.8 sources (`stock`, `generate`, `inbox`, trigger-only) · dashboard tests, CI build, phone layout, drag-and-drop, music track on job detail · music layer 2 · worker image 4.81 GB vs 3 GB target · Kokoro JS/Py parity test · a database-free branch render mode (`ss run-local --manifest`) so test renders never touch production.
 
-**Ops / risk:** GCP trial ends 2027-01-02 — move hosts (DigitalOcean) by mid-December · VPS disk (29 GB, ~7.5 GB per image; 13 GB free after the 2026-12-02 cleanup, and the per-render Remotion bundle leak is fixed for the next release) · zombie `chrome-headless` processes pile up in the worker (needs `init: true`) · golden CI step stalls on `r2.dev` downloads · Healthchecks/Sentry/Telegram skipped · secrets inventory not reconciled.
+**Ops / risk:** GCP trial ends 2027-01-02 — move hosts (DigitalOcean) by mid-December · VPS disk (29 GB, ~7.5 GB per image; 14 GB free after the 2026-12-02 cleanup; `v0.1.16` fixed the per-render Remotion bundle leak and the worker's zombie Chrome processes) · golden CI step stalls on `r2.dev` downloads · Healthchecks/Sentry/Telegram skipped · secrets inventory not reconciled.
 
 **Cleanup:** `packages/ai` and `@signal-studio/database` have no real importers; `packages/config/schema.js` still lists dead Wild Eye entries.
 
