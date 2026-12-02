@@ -10,7 +10,14 @@ import { Manifest } from '@signal-studio/core/schemas';
 import { NonRetryableError } from '@signal-studio/core/state';
 
 import { createLogger } from './logger.ts';
-import { isBlockedHost, pexelsMedia, resolveShotSources, sourceFileName } from './sources.ts';
+import {
+  isBlockedHost,
+  pexelsMedia,
+  resolveShotSources,
+  shareLinkFileUrl,
+  sniffType,
+  sourceFileName,
+} from './sources.ts';
 
 const logger = createLogger({ level: 'error' });
 
@@ -635,4 +642,88 @@ test('case-file: a Pexels link without an API key, or an unknown id, fails for g
       assert.match(err.message, /Pexels has no video with id 1/);
       return true;
     });
+  }));
+
+test('shareLinkFileUrl turns Drive and Dropbox share pages into their file download', () => {
+  const drive = (id: string) =>
+    `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+  assert.equal(
+    shareLinkFileUrl('https://drive.google.com/file/d/1aB-c_D2/view?usp=sharing'),
+    drive('1aB-c_D2'),
+  );
+  assert.equal(shareLinkFileUrl('https://drive.google.com/open?id=1aB-c_D2'), drive('1aB-c_D2'));
+  assert.equal(
+    shareLinkFileUrl('https://drive.google.com/uc?id=1aB-c_D2&export=download'),
+    drive('1aB-c_D2'),
+  );
+  assert.equal(
+    shareLinkFileUrl('https://www.dropbox.com/scl/fi/abc123/clip.mp4?rlkey=xyz&st=q1&dl=0'),
+    'https://www.dropbox.com/scl/fi/abc123/clip.mp4?rlkey=xyz&st=q1&dl=1',
+  );
+  assert.equal(
+    shareLinkFileUrl('https://www.dropbox.com/s/abc123/clip.mp4?raw=1'),
+    'https://www.dropbox.com/s/abc123/clip.mp4?dl=1',
+  );
+  assert.equal(shareLinkFileUrl('https://drive.google.com/drive/folders/1aB'), null);
+  assert.equal(shareLinkFileUrl('https://www.dropbox.com/home/clips'), null);
+  assert.equal(shareLinkFileUrl('https://cdn.test/clip.mp4'), null);
+});
+
+test('sniffType recognises video and image files by their first bytes', () => {
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypisom')]);
+  assert.equal(sniffType(mp4), 'video/mp4');
+  assert.equal(sniffType(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0])), 'video/webm');
+  assert.equal(sniffType(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(
+    sniffType(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])),
+    'image/png',
+  );
+  assert.equal(sniffType(Buffer.from('RIFF\0\0\0\0WEBPVP8 ')), 'image/webp');
+  assert.equal(sniffType(Buffer.from('<!DOCTYPE html>')), '');
+});
+
+test('case-file: a Drive share link is downloaded from Drive, typed by its bytes, and kept for retries', () =>
+  withTmp(async (tmpDir) => {
+    const { storage, stored } = fakeStorage();
+    const link = 'https://drive.google.com/file/d/1FlowClip/view?usp=sharing';
+    const file =
+      'https://drive.usercontent.google.com/download?id=1FlowClip&export=download&confirm=t';
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypisom')]);
+    const { fn, calls } = fakeFetch(stored, (url) => {
+      if (url === file) {
+        return new Response(mp4, { headers: { 'content-type': 'application/octet-stream' } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const manifest = caseFileManifest([{ id: 's1', source: { url: link } }]);
+    const params = { jobId: 'j1', manifest, storage, fetchFn: fn, tmpDir, logger };
+    const shots = await resolveShotSources(params);
+    assert.equal(shots[0]!.clip, sourceFileName(link, 'clip'));
+    assert.ok(!calls.includes(link));
+
+    const again = fakeFetch(stored, () => {
+      throw new Error('must not be called');
+    });
+    const retried = await resolveShotSources({ ...params, fetchFn: again.fn });
+    assert.equal(retried[0]!.clip, shots[0]!.clip);
+  }));
+
+test('a share link that is not public (a sign-in page) fails for good and says how to share it', () =>
+  withTmp(async (tmpDir) => {
+    const { storage, stored } = fakeStorage();
+    const { fn } = fakeFetch(
+      stored,
+      () => new Response('<html>Sign in', { headers: { 'content-type': 'text/html' } }),
+    );
+    const manifest = caseFileManifest([
+      { id: 's1', source: { url: 'https://drive.google.com/file/d/1Private/view' } },
+    ]);
+    await assert.rejects(
+      resolveShotSources({ jobId: 'j1', manifest, storage, fetchFn: fn, tmpDir, logger }),
+      (err: Error) => {
+        assert.ok(err instanceof NonRetryableError);
+        assert.match(err.message, /Anyone with the link/);
+        return true;
+      },
+    );
   }));

@@ -202,22 +202,75 @@ async function resolveUrl(
   const cachedKinds = byExt ? [byExt] : kinds;
   const kindOf = (type: string): Kind | undefined =>
     cachedKinds.find((k) => type.startsWith(k === 'clip' ? 'video/' : 'image/'));
+  const shareFile = shareLinkFileUrl(url);
   const { file } = await fetchIntoStorage(
     params,
     shotId,
     url,
     cachedKinds.map((k) => sourceFileName(url, k)),
     {
-      file: (type) => {
-        const kind = kindOf(type);
+      file: (type, body) => {
+        const kind = kindOf(GENERIC_TYPES.has(type) ? sniffType(body) : type);
         return kind ? sourceFileName(url, kind) : null;
       },
-      expected: `${cachedKinds.map((k) => (k === 'clip' ? 'video/*' : 'image/*')).join(' or ')} for this template`,
+      expected:
+        `${cachedKinds.map((k) => (k === 'clip' ? 'video/*' : 'image/*')).join(' or ')} for this template` +
+        (shareFile
+          ? ' (a Google Drive or Dropbox file must be shared as "Anyone with the link")'
+          : ''),
     },
     false,
-    pexelsMedia(url) ? () => pexelsFileUrl(params, shotId, url, portrait) : undefined,
+    pexelsMedia(url)
+      ? () => pexelsFileUrl(params, shotId, url, portrait)
+      : shareFile
+        ? async () => shareFile
+        : undefined,
   );
   return { kind: KNOWN_EXT.clip.includes(path.extname(file)) ? 'clip' : 'image', file };
+}
+
+// File hosts that send the file under a type that names nothing (Dropbox's
+// ?dl=1 answers application/binary); the bytes decide instead.
+const GENERIC_TYPES = new Set([
+  '',
+  'application/octet-stream',
+  'application/binary',
+  'binary/octet-stream',
+]);
+
+export function sniffType(body: Buffer): string {
+  const ascii = (from: number, to: number) => body.subarray(from, to).toString('latin1');
+  if (ascii(4, 8) === 'ftyp') return 'video/mp4';
+  if (body.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return 'video/webm';
+  if (body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) return 'image/jpeg';
+  if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  return '';
+}
+
+// A file the owner made elsewhere (e.g. a Google Flow clip) reaches the engine
+// as a share link when claude.ai can't upload it. Drive's /file/d/<id>/view and
+// Dropbox's ?dl=0 are preview pages, so the worker downloads the file itself.
+export function shareLinkFileUrl(url: string): string | null {
+  const u = new URL(url);
+  const host = u.hostname.toLowerCase();
+  if (host === 'drive.google.com') {
+    const id =
+      u.pathname.match(/^\/file\/d\/([\w-]+)/)?.[1] ??
+      (/^\/(?:open|uc)$/.test(u.pathname) ? u.searchParams.get('id') : null);
+    // confirm=t skips the "can't scan this file for viruses" page Drive puts
+    // in front of large files.
+    return id
+      ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`
+      : null;
+  }
+  if (host === 'dropbox.com' || host === 'www.dropbox.com') {
+    if (!/^\/(?:s|scl\/fi)\//.test(u.pathname)) return null;
+    u.searchParams.delete('raw');
+    u.searchParams.set('dl', '1');
+    return u.toString();
+  }
+  return null;
 }
 
 // Pexels' own pages and /download/ links sit behind a Cloudflare bot check
