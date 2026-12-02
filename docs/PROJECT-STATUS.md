@@ -2,7 +2,7 @@
 
 > **What's built, what's pending — at a glance.** The live, item-level tracker is `docs/refactor/refactor-plan.md` §10; this page summarises it.
 >
-> **Last updated:** 2026-11-22 (header and §1 rewritten against the engine as it stands at `v0.1.14`). §2–§10 describe the pre-refactor system (Wild Eye, news, edge functions) — all retired by 2026-09-29 — and are kept only as history.
+> **Last updated:** 2026-12-02 (§1 refreshed against the engine as it stands at `v0.1.15`, plus the VPS disk check). §2–§10 describe the pre-refactor system (Wild Eye, news, edge functions) — all retired by 2026-09-29 — and are kept only as history.
 > **Branch:** `refactor` (active, protected — changes land via PR); `main` only at real merge points
 
 ---
@@ -21,7 +21,7 @@
 
 ## 1. At-a-glance
 
-**Overall: ~84% by checkbox count** (523.5 / 592 tracker items, partials at half credit — recount 2026-11-22). Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
+**Overall: ~84% by checkbox count** (504.5 / 604 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.15`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
 
 | Phase / track                      | %   | State | Summary                                                                                                 |
 | ---------------------------------- | --- | ----- | ------------------------------------------------------------------------------------------------------- |
@@ -35,17 +35,17 @@
 | P6 — Split & hand-over kit         | 0%  | ⬜    | Workspace split, examples/docs, licence + third-party notices, customer onboarding, SaaS ADR            |
 | Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                                   |
 | Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred          |
-| Track P — Policy File / asset refs | 87% | 🔄    | Policy File live end to end (captions, auto-zoom, stock links, held reels posted at `publishAt`)        |
+| Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones             |
 
 **Milestones:** M0.5, M1, M4 done · M2, M3 partial · M5 not started · M0 superseded.
 
 ### What's pending
 
-**Owner-gated checks (on the next real posts):** P.19 — scheduled Policy File reel goes live at `publishAt` with the hook-frame cover · P.16 — captions match the script, acronyms as one word · P2.1 — next AssembleX post has no voiceless stretch · M3 — a full AssembleX week on the VPS · Underdog publish credentials · A.0 — listen to the 9 beds and tag moods.
+**Owner-gated checks (on the next real posts):** P.20 — the first case-file reels on `v0.1.15` hold viewers past 0:01 (opening zoom, shot-1 title, larger captions/cards) · P.19 — scheduled Policy File reel goes live at `publishAt` with the hook-frame cover · P.16 — captions match the script, acronyms as one word · P2.1 — next AssembleX post has no voiceless stretch · M3 — a full AssembleX week on the VPS · Underdog publish credentials · A.0 — listen to the 9 beds and tag moods.
 
-**Engineering backlog:** Instagram publisher (blocked: no page has an IG business account linked) · Whisper captions for `stills-kenburns`/`shorts-916`/`run-local` · voiceless-stretch QA warning · P.8 sources (`stock`, `generate`, `inbox`, trigger-only) · dashboard tests, CI build, phone layout, drag-and-drop, music track on job detail · music layer 2 · worker image 4.81 GB vs 3 GB target · Kokoro JS/Py parity test.
+**Engineering backlog:** Instagram publisher (blocked: no page has an IG business account linked) · Whisper captions for `stills-kenburns`/`shorts-916`/`run-local` · voiceless-stretch QA warning · P.8 sources (`stock`, `generate`, `inbox`, trigger-only) · dashboard tests, CI build, phone layout, drag-and-drop, music track on job detail · music layer 2 · worker image 4.81 GB vs 3 GB target · Kokoro JS/Py parity test · a database-free branch render mode (`ss run-local --manifest`) so test renders never touch production.
 
-**Ops / risk:** VPS disk (29 GB, ~7.5 GB per image — check free space before the next release) · golden CI step stalls on `r2.dev` downloads · Healthchecks/Sentry/Telegram skipped · secrets inventory not reconciled.
+**Ops / risk:** GCP trial ends 2027-01-02 — move hosts (DigitalOcean) by mid-December · VPS disk (29 GB, ~7.5 GB per image; 13 GB free after the 2026-12-02 cleanup, and the per-render Remotion bundle leak is fixed for the next release) · zombie `chrome-headless` processes pile up in the worker (needs `init: true`) · golden CI step stalls on `r2.dev` downloads · Healthchecks/Sentry/Telegram skipped · secrets inventory not reconciled.
 
 **Cleanup:** `packages/ai` and `@signal-studio/database` have no real importers; `packages/config/schema.js` still lists dead Wild Eye entries.
 
