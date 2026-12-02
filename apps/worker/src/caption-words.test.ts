@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { scriptTimedWords, tidyCaptionWords } from './caption-words.ts';
+import {
+  captionChunks,
+  narrationCaptionWords,
+  scriptTimedWords,
+  stillsCaptionChunks,
+  tidyCaptionWords,
+} from './caption-words.ts';
 
 // One word per second, so merged timings are easy to read.
 function timed(...texts: string[]) {
@@ -152,4 +158,72 @@ test('captions show the script and take their timing from Whisper', () => {
       [3, 4],
     ],
   );
+});
+
+test('caption lines end at a clause mark or 8 words and stay up 0.3 s, never past the next', () => {
+  const words = 'One two, three four five six seven eight nine ten.'
+    .split(' ')
+    .map((text, i) => ({ text, start: i, end: i + 0.5 }));
+  const chunks = captionChunks(words);
+  assert.deepEqual(
+    chunks.map((c) => c.words.map((w) => w.text).join(' ')),
+    ['One two,', 'three four five six seven eight nine ten.'],
+  );
+  assert.deepEqual(
+    chunks.map((c) => [c.start, c.end]),
+    [
+      [0, 1.8],
+      [2, 9.8],
+    ],
+  );
+  assert.equal(
+    captionChunks(
+      [
+        { text: 'a', start: 0, end: 0.5 },
+        { text: 'b.', start: 0.6, end: 1 },
+      ],
+      { maxWords: 1 },
+    )[0]!.end,
+    0.6,
+  );
+});
+
+test('stills-kenburns caption lines time each word from the line start', () => {
+  const [line] = stillsCaptionChunks([
+    { text: 'Over', start: 1.2, end: 1.5 },
+    { text: 'the', start: 1.5, end: 1.6 },
+    { text: 'bar.', start: 1.6, end: 2.0 },
+  ]);
+  assert.equal(line!.at_sec, 1.2);
+  assert.ok(Math.abs(line!.duration_sec - 1.1) < 1e-9);
+  assert.deepEqual(
+    line!.words.map((w) => [w.text, +w.offset_start.toFixed(3), +w.offset_end.toFixed(3)]),
+    [
+      ['Over', 0, 0.3],
+      ['the', 0.3, 0.4],
+      ['bar.', 0.4, 0.8],
+    ],
+  );
+});
+
+test('narration captions fall back to even timing when Whisper fails or is absent', async () => {
+  const narration = { wavPath: '/tmp/x.wav', text: 'One miss decided it.', durationSec: 2 };
+  const errors: unknown[] = [];
+  const failed = await narrationCaptionWords(
+    async () => {
+      throw new Error('whisper crashed');
+    },
+    narration,
+    (err) => errors.push(err),
+  );
+  assert.equal(errors.length, 1);
+  const none = await narrationCaptionWords(undefined, narration, () => {
+    throw new Error('must not be called');
+  });
+  assert.deepEqual(failed, none);
+  assert.deepEqual(
+    none.map((w) => w.text),
+    ['One', 'miss', 'decided', 'it.'],
+  );
+  assert.ok(none[0]!.start >= 0 && none[3]!.end <= 2);
 });

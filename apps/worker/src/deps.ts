@@ -65,6 +65,7 @@ export function realRunLocalDeps(): RunLocalDeps {
     compileShorts916,
     compileCarousel,
     parseShotlistV2,
+    wordTimings: createFasterWhisperCaptionsProvider().wordTimings,
     render: realRender(),
     renderFfmpeg: realRenderFfmpeg(),
     renderCarouselStills,

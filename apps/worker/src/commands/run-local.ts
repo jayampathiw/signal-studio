@@ -11,6 +11,7 @@ import {
 } from '@signal-studio/core/schemas';
 import { createAssetsStage } from '@signal-studio/core/stages/assets';
 import { createTtsStage, type TtsSynthesiser } from '@signal-studio/core/stages/tts';
+import type { CaptionsProvider, WordTimingT } from '@signal-studio/providers/contracts';
 import type { CarouselCompileParams } from '@signal-studio/template-carousel/compile';
 import type { CaseFileCompileParams } from '@signal-studio/template-case-file/compile';
 import type {
@@ -20,6 +21,12 @@ import type {
 import type { StillsKenburnsCompileParams } from '@signal-studio/template-stills-kenburns/compile';
 import type { ParsedShotlist } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
 
+import {
+  captionChunks,
+  narrationCaptionWords,
+  stillsCaptionChunks,
+  type CaptionChunkT,
+} from '../caption-words.ts';
 import type { Logger } from '../logger.ts';
 
 /**
@@ -74,6 +81,8 @@ export type RunLocalDeps = {
   compileShorts916?: (params: ShortsCompileParams) => TimelineT;
   compileCarousel?: (params: CarouselCompileParams) => CarouselOutputT;
   parseShotlistV2?: (text: string) => ParsedShotlist;
+  // On-video captions timed by Whisper; without it, evenly timed.
+  wordTimings?: CaptionsProvider['wordTimings'];
   // Remotion-engine render — `clips-overlay`/`case-file`.
   render: (timeline: TimelineT, opts: { outputDir: string }) => Promise<string>;
   // ffmpeg-engine render — `stills-kenburns`/`shorts-916`. Optional: only
@@ -104,6 +113,19 @@ function createNullStore(): JobStageStore {
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+function localCaptionWords(
+  deps: RunLocalDeps,
+  logger: Logger,
+  sceneId: string,
+  narration: { wavPath: string; text: string; durationSec: number },
+) {
+  return narrationCaptionWords(deps.wordTimings, narration, (err) =>
+    logger.error(`captions: transcription failed for ${sceneId}, using even timing`, {
+      error: String(err),
+    }),
+  );
 }
 
 async function runClipsOverlayLocal(
@@ -214,6 +236,16 @@ async function runCaseFileLocal(
     overlayText: shot.overlay_text,
   }));
 
+  const sceneWords: Record<string, WordTimingT[]> = {};
+  for (const shot of manifest.shots) {
+    if (!shot.voiceover_text || narrationPaths[shot.id] === undefined) continue;
+    sceneWords[shot.id] = await localCaptionWords(deps, logger, shot.id, {
+      wavPath: narrationPaths[shot.id]!,
+      text: shot.voiceover_text,
+      durationSec: narrationDurations[shot.id]!,
+    });
+  }
+
   const renderFn = deps.render;
   const outputs: Record<string, string> = {};
   for (const outputId of resolvedJob.outputs) {
@@ -229,7 +261,7 @@ async function runCaseFileLocal(
       autoZoom: caseConfig.autoZoom,
       findNarrationPath: (sceneId) => narrationPaths[sceneId] ?? null,
       narrationDurationSec: (sceneId) => narrationDurations[sceneId],
-      transcribedWords: () => null,
+      transcribedWords: (sceneId) => sceneWords[sceneId] ?? null,
     });
     logger.info(`rendering ${outputId}`, { scenes: timeline.scenes.length });
     const outputPath = await renderFn(timeline, { outputDir: opts.outDir });
@@ -282,6 +314,18 @@ async function runStillsKenburnsLocal(
     voDurations[key] = durationSec;
   }
 
+  const sceneCaptions: Record<string, ReturnType<typeof stillsCaptionChunks>> = {};
+  for (const scene of parsed.scenes) {
+    const key = `S${pad2(scene.scene_n)}`;
+    if (!scene.vo_text || voPaths[key] === undefined) continue;
+    const words = await localCaptionWords(deps, logger, key, {
+      wavPath: voPaths[key]!,
+      text: scene.vo_text,
+      durationSec: voDurations[key]!,
+    });
+    sceneCaptions[key] = stillsCaptionChunks(words);
+  }
+
   const outputs: Record<string, string> = {};
   for (const outputId of resolvedJob.outputs) {
     const timeline = deps.compileStillsKenburns({
@@ -291,6 +335,7 @@ async function runStillsKenburnsLocal(
       findStillPath: (sceneN, cut) => stillLocalPaths[`S${pad2(sceneN)}-${cut}`] ?? null,
       findVoPath: (sceneN) => voPaths[`S${pad2(sceneN)}`] ?? null,
       voDurationSec: (sceneN) => voDurations[`S${pad2(sceneN)}`],
+      sceneCaptions,
     });
     logger.info(`rendering ${outputId}`, { scenes: timeline.scenes.length });
     const outputPath = await deps.renderFfmpeg(timeline, { outputDir: opts.outDir });
@@ -345,6 +390,19 @@ async function runShorts916Local(
     }
   }
 
+  const sceneCaptions: Record<number, CaptionChunkT[]> = {};
+  for (let i = 0; i < config.scenes.length; i++) {
+    const scene = config.scenes[i];
+    const vo = sceneVo[i + 1];
+    if (!vo || !scene.vo || scene.hook || scene.end_card_v2) continue;
+    const words = await localCaptionWords(deps, logger, `scene ${i + 1}`, {
+      wavPath: vo.path,
+      text: scene.vo,
+      durationSec: vo.durationSec,
+    });
+    sceneCaptions[i + 1] = captionChunks(words);
+  }
+
   const outputs: Record<string, string> = {};
   for (const outputId of resolvedJob.outputs) {
     const timeline = deps.compileShorts916({
@@ -356,6 +414,7 @@ async function runShorts916Local(
         return resolved;
       },
       sceneVo,
+      sceneCaptions,
     });
     logger.info(`rendering ${outputId}`, { scenes: timeline.scenes.length });
     const outputPath = await deps.renderFfmpeg(timeline, { outputDir: opts.outDir });
