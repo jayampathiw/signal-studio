@@ -21,7 +21,7 @@
 
 ## 1. At-a-glance
 
-**Overall: ~84% by checkbox count** (511 / 611 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.17`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
+**Overall: ~84% by checkbox count** (511 / 611 tracker items, partials at half credit — recount 2026-12-02). Production runs `v0.1.18`. Weighted by effort it is lower for the end goal (a sellable engine + hand-over kit, M5): P6 and Track C haven't started.
 
 | Phase / track                      | %   | State | Summary                                                                                             |
 | ---------------------------------- | --- | ----- | --------------------------------------------------------------------------------------------------- |
