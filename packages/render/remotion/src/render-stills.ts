@@ -55,8 +55,9 @@ export async function renderCarouselStills(
     copyFileSync(watermarkPath, join(stagingDir, watermarkStaged));
   }
 
+  let bundled: string | undefined;
   try {
-    const bundled = await bundle({
+    bundled = await bundle({
       entryPoint: new URL('./index.ts', import.meta.url).pathname,
       publicDir: stagingDir,
     });
@@ -93,5 +94,6 @@ export async function renderCarouselStills(
     return outPaths;
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
+    if (bundled) rmSync(bundled, { recursive: true, force: true });
   }
 }

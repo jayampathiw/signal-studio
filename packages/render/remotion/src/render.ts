@@ -35,8 +35,9 @@ const remotionEngine = {
     const assetRefs = stageLocalAssets(timeline, stagingDir);
     stageFonts(stagingDir);
 
+    let bundled: string | undefined;
     try {
-      const bundled = await bundle({
+      bundled = await bundle({
         entryPoint: new URL('./index.ts', import.meta.url).pathname,
         publicDir: stagingDir,
       });
@@ -67,6 +68,9 @@ const remotionEngine = {
       return outputPath;
     } finally {
       rmSync(stagingDir, { recursive: true, force: true });
+      // bundle() writes a fresh ~30 MB webpack bundle to the OS temp dir on every
+      // call and never cleans it up — on the long-lived worker that fills the disk.
+      if (bundled) rmSync(bundled, { recursive: true, force: true });
     }
   },
 };
