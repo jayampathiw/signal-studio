@@ -10,15 +10,16 @@
 // `stills-kenburns` timelines.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { registerEngine } from '@signal-studio/render-core/engine';
 import type { TimelineT } from '@signal-studio/core/schemas';
+import { registerEngine } from '@signal-studio/render-core/engine';
 
 import { buildAudioMix } from './audio-mix.ts';
 import { buildEndCardScene } from './end-card.ts';
+import { BEBAS_FONT } from './fonts.ts';
 import { applySoundDesign } from './sound-design-mix.ts';
 import { buildStillsScene, buildTextCard } from './stills-render.ts';
 
@@ -134,17 +135,39 @@ const ffmpegEngine = {
         finalPath = mixedPath;
       }
 
-      if (timeline.watermark?.path && existsSync(timeline.watermark.path)) {
+      const wm = timeline.watermark;
+      const logoPath = wm?.path && existsSync(wm.path) ? wm.path : undefined;
+      if (logoPath || wm?.text) {
         const wmPath = path.join(workDir, 'watermarked.mp4');
-        const opacity = timeline.watermark.opacity ?? 0.4;
+        const inputs = ['-i', finalPath];
+        const filters: string[] = [];
+        let last = '0:v';
+        if (logoPath) {
+          inputs.push('-i', logoPath);
+          filters.push(
+            `[1:v]scale=160:-1,format=rgba,colorchannelmixer=aa=${wm!.opacity}[wm]`,
+            `[${last}][wm]overlay=W-w-30:H-h-30:format=auto[logo]`,
+          );
+          last = 'logo';
+        }
+        if (wm?.text) {
+          // textfile= sidesteps drawtext's escaping of quotes, colons and commas.
+          const textFile = path.join(workDir, 'label.txt');
+          writeFileSync(textFile, wm.text);
+          filters.push(
+            `[${last}]drawtext=textfile='${textFile}':fontfile='${BEBAS_FONT}':fontsize=46:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=14:x=40:y=60[lbl]`,
+          );
+          last = 'lbl';
+        }
         await execFileAsync('ffmpeg', [
           '-y',
-          '-i',
-          finalPath,
-          '-i',
-          timeline.watermark.path,
+          ...inputs,
           '-filter_complex',
-          `[1:v]scale=80:-1,format=rgba,colorchannelmixer=aa=${opacity}[wm];[0:v][wm]overlay=W-w-20:H-h-20:format=auto`,
+          filters.join(';'),
+          '-map',
+          `[${last}]`,
+          '-map',
+          '0:a?',
           '-c:v',
           'libx264',
           '-preset',

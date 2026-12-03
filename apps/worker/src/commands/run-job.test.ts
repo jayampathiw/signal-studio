@@ -1069,6 +1069,7 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
     const uploadedFiles: Record<string, string> = {
       'jobs/job-1/uploads/S01-A/hook.jpg': stillHook,
       'jobs/job-1/uploads/S02-A/silent.jpg': stillSilent,
+      'brand/test/logo.png': stillHook,
     };
 
     const qaMeasurements = new Map<
@@ -1132,6 +1133,13 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
               },
               gates: [],
               publishTargets: [],
+              brand: {
+                fonts: [],
+                colours: [],
+                musicBeds: [],
+                watermark: 'brand/test/logo.png',
+                label: 'AI visualisation',
+              },
               providers: {
                 tts: 'kokoro-js',
                 captions: 'whisper',
@@ -1268,6 +1276,12 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
       ['21 shots faced.', 'One miss decided it.'],
     );
     assert.equal(narrated.kenBurnsOverlays![0]!.atSec, 0.2);
+
+    // The project's logo (downloaded from storage) and label reach the render.
+    const wm = rendered[0]!.watermark!;
+    assert.equal(path.basename(wm.path!), 'logo.png');
+    assert.equal(wm.text, 'AI visualisation');
+    assert.equal(wm.position, 'bottom-right');
 
     // Hook 0–3 s (voice to 2.5 s), a silent 2 s scene, then narration again
     // at 5 s: 2.5 s with no voice, over this project's 2 s limit. The end

@@ -133,6 +133,7 @@ export type ShortsCompileParams = {
   sceneCaptions?: Record<number, CaptionChunk[]>;
   watermarkPath?: string;
   watermarkOpacity?: number;
+  watermarkText?: string;
 };
 
 const SHORT_FORMAT_WIDTH = 1080;
@@ -491,13 +492,15 @@ export function compile(params: ShortsCompileParams): TimelineT {
     aspectRatio: '9:16',
     template: 'shorts-916',
     scenes,
-    watermark: params.watermarkPath
-      ? {
-          path: params.watermarkPath,
-          position: 'bottom-right',
-          opacity: params.watermarkOpacity ?? 0.4,
-        }
-      : undefined,
+    watermark:
+      params.watermarkPath || params.watermarkText
+        ? {
+            path: params.watermarkPath,
+            text: params.watermarkText,
+            position: 'bottom-right',
+            opacity: params.watermarkOpacity ?? 0.4,
+          }
+        : undefined,
     soundDesign: soundDesignLayers.length ? { layers: soundDesignLayers } : undefined,
   };
 }

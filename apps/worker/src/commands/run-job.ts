@@ -804,6 +804,7 @@ const shorts916Handler: TemplateHandler = {
       sceneCaptions[i + 1] = captionChunks(words);
     }
 
+    const watermarkPath = await downloadBrandWatermark(ctx);
     const timelines: Record<string, TimelineT> = {};
     for (const outputId of resolvedJob.outputs) {
       timelines[outputId] = deps.compileShorts916({
@@ -816,6 +817,9 @@ const shorts916Handler: TemplateHandler = {
         },
         sceneVo,
         sceneCaptions,
+        watermarkPath,
+        watermarkOpacity: watermarkPath ? 0.9 : undefined,
+        watermarkText: ctx.project.brand?.label,
       });
     }
     return { timelines, engine: 'ffmpeg' };
