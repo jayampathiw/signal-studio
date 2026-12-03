@@ -12,6 +12,9 @@ export const Brand = z.object({
   fonts: z.array(z.string()).default([]),
   colours: z.array(z.string()).default([]),
   watermark: z.string().optional(),
+  // Small text drawn top-left on every video of an ffmpeg template
+  // (shorts-916), e.g. "AI visualisation".
+  label: z.string().optional(),
   musicBeds: z.array(z.string()).default([]),
 });
 
