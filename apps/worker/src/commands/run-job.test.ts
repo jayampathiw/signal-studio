@@ -643,17 +643,22 @@ test('runJob: case-file handler compiles, renders, and delivers using the real c
 });
 
 test('runJob: throws a clear error for an unsupported visual.mode', async () => {
-  const manifest = Manifest.parse({
-    version: '1',
-    projectRef: 'test-project',
+  // The schema refuses an unknown mode now; this is a row stored before that.
+  const manifest = {
+    ...Manifest.parse({
+      version: '1',
+      projectRef: 'test-project',
+      template: 'stills-kenburns',
+      visual: { mode: 'stills-kenburns' },
+      shots: [{ id: 's1', text: 'x' }],
+      outputs: ['fb'],
+      gates: [],
+      publish: [],
+      captions: {},
+    }),
     template: 'longform-brief',
     visual: { mode: 'longform-brief' },
-    shots: [{ id: 's1', text: 'x' }],
-    outputs: ['fb'],
-    gates: [],
-    publish: [],
-    captions: {},
-  });
+  } as never;
 
   const deps: RunJobDeps = {
     jobsRepo: {
@@ -2446,5 +2451,165 @@ test('the reel cover frame always shows the case-file title, before it fades', (
       at >= overlay.inSec && at < overlay.outSec - 0.25,
       `${firstSceneSecs}s scene: cover at ${at}`,
     );
+  }
+});
+
+// France Aujourd'hui, 2026-12-05 (jobs 5803ce52, 9779af62): a finished reel
+// from a Drive link rendered, then QA reran the assets stage on the raw
+// manifest (no clip), failed it and retried for ~80 min. It also needed an
+// end card and a fake 0.1 s overlay just to compile.
+test('runJob: a finished reel from source.url renders once and stops at final review, with only the label and logo added', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const clipPath = path.join(workDir, 'reel.mp4');
+    await makeSyntheticClip(clipPath);
+    const deps = fakeDeps(clipPath, {
+      shots: [
+        {
+          id: 's1',
+          fit: 'clip',
+          source: { url: 'https://drive.google.com/file/d/abc123/view?usp=sharing' },
+        },
+      ],
+      end_card: undefined,
+      gates: ['final_review'],
+      publish: ['facebook'],
+    });
+    deps.projectsRepo = {
+      async getById() {
+        return {
+          id: 'proj-1',
+          org_id: 'org-test',
+          slug: 'test-project',
+          config: {
+            ...baseProject,
+            brand: {
+              fonts: [],
+              colours: [],
+              musicBeds: [],
+              watermark: 'brand/test/logo.png',
+              label: 'Visualisation IA',
+            },
+          },
+        };
+      },
+    } as never;
+    const rendered: TimelineT[] = [];
+    const render = deps.render;
+    deps.render = async (timeline, opts) => {
+      rendered.push(timeline);
+      return render(timeline, opts);
+    };
+
+    await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
+
+    assert.deepEqual(deps.failures, []);
+    assert.deepEqual(deps.statusUpdates, [
+      'queued',
+      'dispatched',
+      'running',
+      'awaiting_review:final_review',
+    ]);
+    assert.equal(deps.artifacts.filter((a) => a.kind === 'video').length, 1);
+    assert.equal(deps.publishCalls.length, 0);
+    const [timeline] = rendered;
+    assert.equal(timeline!.cta, undefined);
+    assert.equal(timeline!.scenes[0]!.overlay, undefined);
+    assert.equal(timeline!.watermark!.text, 'Visualisation IA');
+    assert.equal(path.basename(timeline!.watermark!.path!), 'logo.png');
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('runJob: watermark.logo false leaves the logo off a clips-overlay reel', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const clipPath = path.join(workDir, 's1.mp4');
+    await makeSyntheticClip(clipPath);
+    const deps = fakeDeps(clipPath, { watermark: { text: 'AI visualisation', logo: false } });
+    deps.projectsRepo = {
+      async getById() {
+        return {
+          id: 'proj-1',
+          org_id: 'org-test',
+          slug: 'test-project',
+          config: {
+            ...baseProject,
+            brand: { fonts: [], colours: [], musicBeds: [], watermark: 'brand/test/logo.png' },
+          },
+        };
+      },
+    } as never;
+    const rendered: TimelineT[] = [];
+    const render = deps.render;
+    deps.render = async (timeline, opts) => {
+      rendered.push(timeline);
+      return render(timeline, opts);
+    };
+
+    await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
+
+    assert.equal(deps.statusUpdates.at(-1), 'delivered');
+    assert.equal(rendered[0]!.watermark!.path, undefined);
+    assert.equal(rendered[0]!.watermark!.text, 'AI visualisation');
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+// France Aujourd'hui, 2026-12-05 (jobs 9b36920b, 547f27ef): shorts-916 read
+// only shorts916.images, so images fetched from source.url were never used.
+test('runJob: shorts-916 uses each shot’s source.url image under its shot id', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const stillPath = path.join(workDir, 'still.png');
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=blue:s=1080x1920',
+      '-frames:v',
+      '1',
+      stillPath,
+    ]);
+    const deps = fakeDeps(stillPath, {
+      template: 'shorts-916',
+      visual: { mode: 'shorts-916' },
+      end_card: undefined,
+      gates: ['final_review'],
+      shots: [
+        { id: 's1', source: { url: 'https://drive.google.com/file/d/img1/view?usp=sharing' } },
+        { id: 's2', source: { url: 'https://drive.google.com/file/d/img2/view?usp=sharing' } },
+      ],
+      shorts916: {
+        output: 'fb',
+        scenes: [
+          { image: 's1', title: 'Sainte-Barbe', vo: 'Un.', target_duration_sec: 3 },
+          { image: 's2', vo: 'Deux.', target_duration_sec: 3 },
+        ],
+      },
+    });
+    const resolved: string[] = [];
+    deps.compileShorts916 = (params) => {
+      for (const key of ['s1', 's2']) resolved.push(params.resolveImagePath(key));
+      return compileShorts916(params);
+    };
+    deps.renderFfmpeg = deps.render;
+    const measure = deps.measureVideo;
+    deps.measureVideo = async (p) => ({ ...(await measure(p)), fps: 25 });
+
+    await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
+
+    assert.deepEqual(deps.failures, []);
+    assert.equal(deps.statusUpdates.at(-1), 'awaiting_review:final_review');
+    assert.equal(resolved.length, 2);
+    for (const [i, p] of resolved.entries()) {
+      assert.match(p, new RegExp(`stills/source-[0-9a-f]{12}\\.jpg$`));
+      assert.ok(p.includes(path.sep + 'stills' + path.sep), `s${i + 1}: ${p}`);
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
   }
 });

@@ -36,6 +36,10 @@ export type CompileParams = {
   outputId: string;
   shotAssets: Record<string, ShotAssetT>;
   shotVoiceovers: Record<string, ShotVoiceoverT>;
+  /** Local path to the project's logo PNG, drawn bottom-right. */
+  watermarkPath?: string;
+  /** The top-left label; defaults to the manifest's `watermark.text`. */
+  watermarkText?: string;
 };
 
 const END_CARD_DURATION_SECS = 1.5;
@@ -76,15 +80,9 @@ export function compile(resolvedJob: ResolvedJob, params: CompileParams): Timeli
       `compile() is the clips-overlay template's compiler; got visual.mode="${manifest.visual.mode}"`,
     );
   }
-  // `end_card` became schema-optional at P3.7 (`case-file` has no end-card
-  // concept at all) — clips-overlay still requires one, checked here now
-  // instead of at the schema level.
-  if (!manifest.end_card) {
-    throw new ClipsOverlayCompileError(
-      'compile(): manifest.end_card is required for clips-overlay',
-    );
-  }
-
+  // The end card and each shot's on-screen fact are optional: a finished
+  // reel (Grok, Flow) already has its own ending and text, and needs only
+  // the label and logo (France Aujourd'hui, 2026-12-05).
   const shots = visibleShots(manifest.shots, params.outputId);
 
   const scenes = shots.map((shot) => {
@@ -94,12 +92,6 @@ export function compile(resolvedJob: ResolvedJob, params: CompileParams): Timeli
         `compile(): missing shotAssets["${shot.id}"] — clips-overlay requires every shot's normalised clip + measured duration from the assets stage`,
       );
     }
-    if (!shot.overlay_text || shot.overlay_out_s === undefined) {
-      throw new ClipsOverlayCompileError(
-        `compile(): shot "${shot.id}" is missing overlay_text/overlay_out_s — required for clips-overlay (manifest.v1's Shot schema allows both optional for other templates, but this one needs both)`,
-      );
-    }
-
     const voiceover = params.shotVoiceovers[shot.id];
     const durationSecs = shotDuration(shot, asset, voiceover);
 
@@ -110,11 +102,16 @@ export function compile(resolvedJob: ResolvedJob, params: CompileParams): Timeli
       trimInSec: shot.trim_in_s,
       playbackRate: shot.speed,
       sourceMuted: !shot.audio.keep_native_sfx,
-      overlay: {
-        text: shot.overlay_text,
-        inSec: shot.overlay_in_s,
-        outSec: Math.min(shot.overlay_out_s, durationSecs),
-      },
+      // Without overlay_out_s the fact stays up to the end of the shot.
+      ...(shot.overlay_text
+        ? {
+            overlay: {
+              text: shot.overlay_text,
+              inSec: shot.overlay_in_s,
+              outSec: Math.min(shot.overlay_out_s ?? durationSecs, durationSecs),
+            },
+          }
+        : {}),
       ...(voiceover ? { narrationPath: voiceover.path, voStartSec: shot.overlay_in_s } : {}),
     };
   });
@@ -147,13 +144,22 @@ export function compile(resolvedJob: ResolvedJob, params: CompileParams): Timeli
     // is the closest existing fit. `pageName` is dropped — same as the
     // adapter dropping `post_id`/`subject`, there's no project-level
     // display-name field to source it from yet.
-    cta: {
-      line1: manifest.end_card.subject,
-      line2: manifest.end_card.disclosure,
-      durationSecs: END_CARD_DURATION_SECS,
-      position: 'end',
+    cta: manifest.end_card
+      ? {
+          line1: manifest.end_card.subject,
+          line2: manifest.end_card.disclosure,
+          durationSecs: END_CARD_DURATION_SECS,
+          position: 'end',
+        }
+      : undefined,
+    // `position` places the text label; ClipsOverlay always draws the logo
+    // (`path`) bottom-right, as shorts-916 does.
+    watermark: {
+      text: params.watermarkText ?? manifest.watermark.text,
+      path: params.watermarkPath,
+      position: 'top-left',
+      opacity: 0.85,
     },
-    watermark: { text: manifest.watermark.text, position: 'top-left', opacity: 0.85 },
     template: 'clips-overlay',
     outputId: params.outputId,
   });

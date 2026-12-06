@@ -75,6 +75,7 @@ test('P2.2 addition: compilationTargetS is optional, accepted when set', () => {
 test('non-clips-overlay mode allows a shot with no clip/image', () => {
   const result = Manifest.safeParse(
     validManifest({
+      template: 'stills-kenburns',
       visual: { mode: 'stills-kenburns' },
       shots: [{ id: 's1', image: 'still.jpg', overlay_out_s: 4.5, voiceover_text: 'stills mode' }],
     }),
@@ -116,6 +117,7 @@ test('shorts-916 sound_design scene numbers are 1-based and range-checked', () =
         shots: [],
         shorts916: {
           output: 'x.mp4',
+          images: { 'S01-A': 'a.jpg', 'S02-A': 'b.jpg', 'S03-A': 'c.jpg' },
           scenes: [
             { image: 'S01-A', vo: 'one', target_duration_sec: 3 },
             { image: 'S02-A', vo: 'two', target_duration_sec: 3 },

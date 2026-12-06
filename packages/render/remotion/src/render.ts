@@ -187,6 +187,7 @@ function timelineToProps(
       musicFadeOutSecs: timeline.music?.fadeOutSecs ?? 1.5,
       cta: timeline.cta,
       watermarkText: timeline.watermark?.text,
+      watermarkUrl: toAssetRef(timeline.watermark?.path, assetRefs),
     };
   }
 

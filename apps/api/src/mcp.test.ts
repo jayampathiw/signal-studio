@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Manifest } from '@signal-studio/core/schemas';
 import type { JobStatus } from '@signal-studio/core/state';
 
 import type { AppDeps } from './app.ts';
@@ -66,6 +67,7 @@ function fakeDeps(): AppDeps {
           slug: 'test-project',
           orgId: ORG_ID,
           gates: [],
+          publishTargets: [{ platform: 'facebook', credentialRef: 'TEST' }],
           defaults: { template: 'clips-overlay', voice: 'bm_george', speed: 1, outputs: ['fb'] },
           providers: {
             tts: 'kokoro-js',
@@ -457,14 +459,16 @@ test('get_review_media reports an unreadable frame as text instead of failing', 
   );
 });
 
-test('the server advertises the 5 planned tools plus queue_job and get_review_media', async () => {
+test('the server advertises the planned tools plus queue/cancel/delete and get_review_media', async () => {
   const deps = fakeDeps();
   const client = await connectedClient(deps, ORG_ID);
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     'approve_gate',
+    'cancel_job',
     'create_job',
+    'delete_job',
     'get_job',
     'get_review_media',
     'list_jobs',
@@ -500,4 +504,160 @@ test("get_job lists its stages' QA warnings", async () => {
   assert.deepEqual(JSON.parse(firstText(result as never)).warnings, [
     'qa (fb): voicelessStretch: 1 stretch(es) with no narration over 4s: 33.0–45.4s (12.4s)',
   ]);
+});
+
+test('create_job dryRun checks the manifest and creates nothing', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const result = await client.callTool({
+    name: 'create_job',
+    arguments: { projectSlug: 'test-project', manifest: validManifest(), dryRun: true },
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(JSON.parse(firstText(result as never)).valid, true);
+  assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, PROJECT_ID), []);
+});
+
+test('create_job refuses what the worker would fail on, before any job exists', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const refused = async (manifest: Record<string, unknown>) => {
+    const result = await client.callTool({
+      name: 'create_job',
+      arguments: { projectSlug: 'test-project', manifest },
+    });
+    assert.equal(result.isError, true);
+    return firstText(result as never);
+  };
+  // France Aujourd'hui test jobs: an unknown mode, an output nothing
+  // publishes, and a platform the project has no target for.
+  assert.match(
+    await refused({ ...validManifest(), template: 'stills', visual: { mode: 'stills' } }),
+    /clips-overlay/,
+  );
+  assert.match(
+    await refused({ ...validManifest(), outputs: ['shorts-916'], publish: ['facebook'] }),
+    /unknown output "shorts-916"/,
+  );
+  assert.match(
+    await refused({ ...validManifest(), publish: ['instagram'], outputs: ['fb', 'ig'] }),
+    /no publish target for instagram/,
+  );
+  assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, PROJECT_ID), []);
+});
+
+test('cancel_job cancels a waiting job and refuses one that is rendering', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const create = async () =>
+    JSON.parse(
+      firstText(
+        (await client.callTool({
+          name: 'create_job',
+          arguments: { projectSlug: 'test-project', manifest: validManifest() },
+        })) as never,
+      ),
+    );
+  const failed = await create();
+  await deps.jobsRepo.updateStatus(failed.id, 'failed');
+  const ok = await client.callTool({ name: 'cancel_job', arguments: { id: failed.id } });
+  assert.equal(ok.isError, undefined);
+  assert.equal((await deps.jobsRepo.getById(failed.id))!.status, 'cancelled');
+
+  const running = await create();
+  await deps.jobsRepo.updateStatus(running.id, 'running');
+  const refused = await client.callTool({ name: 'cancel_job', arguments: { id: running.id } });
+  assert.equal(refused.isError, true);
+  assert.equal((await deps.jobsRepo.getById(running.id))!.status, 'running');
+});
+
+test('delete_job removes a failed job but keeps one that posted', async () => {
+  const deps = fakeDeps();
+  const deleted: string[] = [];
+  (deps.jobsRepo as unknown as { delete: (id: string) => Promise<void> }).delete = async (id) =>
+    void deleted.push(id);
+  const posted = new Set<string>();
+  deps.createArtifactsRepo = () =>
+    ({
+      listForJob: async (id: string) =>
+        posted.has(id) ? [{ kind: 'post', url: 'https://fb/p', metadata: {} }] : [],
+    }) as never;
+  const client = await connectedClient(deps, ORG_ID);
+  const create = async () =>
+    JSON.parse(
+      firstText(
+        (await client.callTool({
+          name: 'create_job',
+          arguments: { projectSlug: 'test-project', manifest: validManifest() },
+        })) as never,
+      ),
+    );
+  const a = await create();
+  await deps.jobsRepo.updateStatus(a.id, 'failed');
+  assert.equal(
+    (await client.callTool({ name: 'delete_job', arguments: { id: a.id } })).isError,
+    undefined,
+  );
+
+  const b = await create();
+  await deps.jobsRepo.updateStatus(b.id, 'failed');
+  posted.add(b.id);
+  const c = await create();
+  await deps.jobsRepo.updateStatus(c.id, 'awaiting_review:final_review');
+  for (const id of [b.id, c.id]) {
+    assert.equal((await client.callTool({ name: 'delete_job', arguments: { id } })).isError, true);
+  }
+  assert.deepEqual(deleted, [a.id]);
+});
+
+test('get_job shows the stage a running job is on, and one video per output', async () => {
+  const deps = fakeDeps();
+  deps.createJobStagesRepo = () =>
+    ({
+      listRecent: async () => [
+        { id: 1, stage_name: 'render', message: 'running (fb)', created_at: '2026-12-05T09:50Z' },
+      ],
+      listForJob: async () => [],
+    }) as never;
+  deps.createArtifactsRepo = () =>
+    ({
+      listForJob: async () =>
+        ['2026-12-05T09:59Z', '2026-12-05T10:15Z'].map((created_at, i) => ({
+          kind: 'video',
+          url: `https://r2/fb-${i}.mp4`,
+          metadata: { outputId: 'fb' },
+          created_at,
+        })),
+    }) as never;
+  const client = await connectedClient(deps, ORG_ID);
+  const job = JSON.parse(
+    firstText(
+      (await client.callTool({
+        name: 'create_job',
+        arguments: { projectSlug: 'test-project', manifest: validManifest() },
+      })) as never,
+    ),
+  );
+  await deps.jobsRepo.updateStatus(job.id, 'running');
+  const got = JSON.parse(
+    firstText((await client.callTool({ name: 'get_job', arguments: { id: job.id } })) as never),
+  );
+  assert.deepEqual(got.stage, { name: 'render', message: 'running (fb)', at: '2026-12-05T09:50Z' });
+  assert.deepEqual(got.media.videos, [{ outputId: 'fb', url: 'https://r2/fb-1.mp4' }]);
+});
+
+test('the create_job examples are valid manifests', () => {
+  const description = String(
+    (
+      createMcpServer(fakeDeps(), ORG_ID) as unknown as {
+        _registeredTools: Record<string, { description: string }>;
+      }
+    )._registeredTools.create_job.description,
+  );
+  const examples = [...description.matchAll(/Example: (\{.*\})$/gm)].map((m) => JSON.parse(m[1]!));
+  assert.equal(examples.length, 2);
+  for (const example of examples) {
+    const result = Manifest.safeParse(example);
+    assert.equal(result.success, true, JSON.stringify(!result.success && result.error.issues));
+  }
 });

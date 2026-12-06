@@ -64,6 +64,23 @@ export class JobsRepo {
     return (data as unknown[]).length > 0;
   }
 
+  // Removes a job and its log, stage and artifact rows (no FK cascades);
+  // generation attempts keep their stats, unlinked. Stored files in R2 stay.
+  async delete(jobId: string): Promise<void> {
+    const unlink = await this.client
+      .from('generation_attempts')
+      .update({ job_id: null })
+      .eq('job_id', jobId);
+    if (unlink.error) throw new Error(`JobsRepo.delete: ${unlink.error.message}`);
+    for (const table of ['job_log', 'job_stages', 'artifacts', 'jobs']) {
+      const { error } = await this.client
+        .from(table)
+        .delete()
+        .eq(table === 'jobs' ? 'id' : 'job_id', jobId);
+      if (error) throw new Error(`JobsRepo.delete (${table}): ${error.message}`);
+    }
+  }
+
   // Across every org — the worker's own service-role scans only.
   async listByStatus(status: JobStatus): Promise<JobRow[]> {
     const { data, error } = await this.client.from('jobs').select().eq('status', status);

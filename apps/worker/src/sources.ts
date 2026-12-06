@@ -202,6 +202,11 @@ async function resolveUrl(
   const cachedKinds = byExt ? [byExt] : kinds;
   const kindOf = (type: string): Kind | undefined =>
     cachedKinds.find((k) => type.startsWith(k === 'clip' ? 'video/' : 'image/'));
+  if (isDriveFolder(url)) {
+    throw new NonRetryableError(
+      `run-job: shot "${shotId}" source ${url} — this is a Google Drive folder; link each file instead (open the file, Share → "Anyone with the link" → Copy link)`,
+    );
+  }
   const shareFile = shareLinkFileUrl(url);
   const { file } = await fetchIntoStorage(
     params,
@@ -246,6 +251,11 @@ export function sniffType(body: Buffer): string {
   if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
   return '';
+}
+
+export function isDriveFolder(url: string): boolean {
+  const u = new URL(url);
+  return u.hostname.toLowerCase() === 'drive.google.com' && /\/folders\//.test(u.pathname);
 }
 
 // A file the owner made elsewhere (e.g. a Google Flow clip) reaches the engine

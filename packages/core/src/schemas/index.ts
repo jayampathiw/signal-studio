@@ -1,4 +1,4 @@
-export { Manifest, Shot } from './manifest.v1.ts';
+export { Manifest, OUTPUT_PLATFORMS, Shot, VISUAL_MODES } from './manifest.v1.ts';
 export type { DocumentHighlightSpecT, ManifestT, ShotHighlightT, ShotT } from './manifest.v1.ts';
 export { Project } from './project.v1.ts';
 export type { ProjectT } from './project.v1.ts';
