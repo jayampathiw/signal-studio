@@ -15,7 +15,7 @@ import { compile as compileShorts916 } from '@signal-studio/template-shorts-916/
 import { compile as compileStillsKenburns } from '@signal-studio/template-stills-kenburns/compile';
 import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
 
-import { coverTimeSec, fitsReel, runJob, type RunJobDeps } from './run-job.ts';
+import { coverTimeSec, fitsReel, JobCancelledError, runJob, type RunJobDeps } from './run-job.ts';
 import { createLogger } from '../logger.ts';
 
 const execFileAsync = promisify(execFile);
@@ -129,6 +129,10 @@ function fakeDeps(clipPath: string, manifestOverrides: Record<string, unknown> =
       },
       async updateStatus(_id: string, status: string) {
         statusUpdates.push(status);
+      },
+      async updateStatusIf(_id: string, _from: string, status: string) {
+        statusUpdates.push(status);
+        return true;
       },
       async markFailed(_id: string, failure: { stage: string; error: string; retryable: boolean }) {
         statusUpdates.push('failed');
@@ -432,6 +436,10 @@ test('runJob: case-file handler compiles, renders, and delivers using the real c
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
         },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
+        },
         async markFailed(
           _id: string,
           failure: { stage: string; error: string; retryable: boolean },
@@ -674,6 +682,9 @@ test('runJob: throws a clear error for an unsupported visual.mode', async () => 
         };
       },
       async updateStatus() {},
+      async updateStatusIf() {
+        return true;
+      },
       async markFailed() {},
     } as never,
     projectsRepo: {
@@ -846,6 +857,10 @@ test('runJob: stills-kenburns handler compiles, renders (real render-ffmpeg), an
         },
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
+        },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
         },
         async markFailed(
           _id: string,
@@ -1112,6 +1127,10 @@ test('runJob: shorts-916 handler compiles, renders (real render-ffmpeg), and del
         },
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
+        },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
         },
         async markFailed(
           _id: string,
@@ -1403,6 +1422,10 @@ test('runJob: compilation handler compiles, renders, and delivers using the real
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
         },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
+        },
         async markFailed(
           _id: string,
           failure: { stage: string; error: string; retryable: boolean },
@@ -1602,6 +1625,10 @@ test('runJob: carousel handler renders N stills (real compileCarousel()), upload
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
         },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
+        },
         async markFailed(
           _id: string,
           failure: { stage: string; error: string; retryable: boolean },
@@ -1766,6 +1793,10 @@ test('runJob: carousel handler stops at awaiting_review when the job has gates, 
         },
         async updateStatus(_id: string, status: string) {
           statusUpdates.push(status);
+        },
+        async updateStatusIf(_id: string, _from: string, status: string) {
+          statusUpdates.push(status);
+          return true;
         },
         async markFailed(
           _id: string,
@@ -2220,6 +2251,12 @@ function gatedCaseFileWorld(imagePath: string, logoPath: string) {
         statusUpdates.push(s);
         status = s;
       },
+      async updateStatusIf(_id: string, from: string, s: string) {
+        if (status !== from) return false;
+        statusUpdates.push(s);
+        status = s;
+        return true;
+      },
       async markFailed(_id: string, failure: { stage: string; error: string }) {
         statusUpdates.push('failed');
         failures.push(failure);
@@ -2615,6 +2652,102 @@ test('runJob: shorts-916 uses each shot’s source.url image under its shot id',
       assert.match(p, new RegExp(`stills/source-[0-9a-f]{12}\\.jpg$`));
       assert.ok(p.includes(path.sep + 'stills' + path.sep), `s${i + 1}: ${p}`);
     }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+// cancel_job on a running job: the worker polls the status, stops the render,
+// and leaves the job cancelled (never failed, never posted).
+function cancellable(deps: FakeDeps) {
+  let cancelled = false;
+  const getById = deps.jobsRepo.getById.bind(deps.jobsRepo);
+  deps.jobsRepo.getById = (async (id: string) => {
+    const job = await getById(id);
+    return job && { ...job, status: cancelled ? 'cancelled' : job.status };
+  }) as never;
+  return () => void (cancelled = true);
+}
+
+test('runJob: a job cancelled mid-render stops the render and stays cancelled', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const clipPath = path.join(workDir, 's1.mp4');
+    await makeSyntheticClip(clipPath);
+    const deps = fakeDeps(clipPath, { publish: ['facebook'] });
+    const cancel = cancellable(deps);
+    let renderStopped = false;
+    deps.render = async (_timeline, opts) => {
+      cancel();
+      // A long render that only ends when the job's signal aborts it.
+      await new Promise<void>((resolve) => {
+        if (opts.signal?.aborted) return resolve();
+        opts.signal?.addEventListener('abort', () => resolve(), { once: true });
+        setTimeout(resolve, 5_000);
+      });
+      renderStopped = opts.signal?.aborted ?? false;
+      opts.signal?.throwIfAborted();
+      throw new Error('render was not stopped');
+    };
+
+    await assert.rejects(
+      runJob({ jobId: 'job-1', cancelPollMs: 20 }, deps, createLogger({ level: 'error' })),
+      (err) => err instanceof JobCancelledError,
+    );
+    assert.equal(renderStopped, true);
+    assert.deepEqual(deps.failures, []);
+    assert.equal(deps.publishCalls.length, 0);
+    assert.ok(!deps.statusUpdates.includes('delivered'));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('runJob: a cancel that lands after the render is checked before posting', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const clipPath = path.join(workDir, 's1.mp4');
+    await makeSyntheticClip(clipPath);
+    const deps = fakeDeps(clipPath, { publish: ['facebook'] });
+    const cancel = cancellable(deps);
+    const render = deps.render;
+    deps.render = async (timeline, opts) => {
+      const out = await render(timeline, opts);
+      cancel();
+      return out;
+    };
+
+    // Polling far too slowly to notice: the check before posting catches it.
+    await assert.rejects(
+      runJob({ jobId: 'job-1', cancelPollMs: 60_000 }, deps, createLogger({ level: 'error' })),
+      (err) => err instanceof JobCancelledError,
+    );
+    assert.equal(deps.publishCalls.length, 0);
+    assert.deepEqual(deps.failures, []);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('runJob: a cancel that lands as the job finishes is not overwritten by review', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const clipPath = path.join(workDir, 's1.mp4');
+    await makeSyntheticClip(clipPath);
+    const deps = fakeDeps(clipPath, { gates: ['final_review'] });
+    const cancel = cancellable(deps);
+    deps.jobsRepo.updateStatusIf = (async (_id: string, from: string, to: string) => {
+      if (from !== 'running') return true;
+      cancel();
+      void to;
+      return false;
+    }) as never;
+
+    await assert.rejects(
+      runJob({ jobId: 'job-1', cancelPollMs: 60_000 }, deps, createLogger({ level: 'error' })),
+      (err) => err instanceof JobCancelledError,
+    );
+    assert.deepEqual(deps.failures, []);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

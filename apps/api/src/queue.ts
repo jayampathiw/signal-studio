@@ -23,23 +23,18 @@ export async function queueJob(
   return null;
 }
 
-// A job the worker is rendering right now: it would overwrite the status
-// when it finishes, so cancel and delete wait until it stops.
-const IN_FLIGHT = new Set(['dispatched', 'running']);
 const DELETABLE = new Set(['created', 'awaiting_assets', 'failed', 'cancelled']);
 
 /**
- * Cancels a job that isn't rendering (created, queued, waiting for review or
- * a publish time, or failed and due a retry). Shared by the MCP `cancel_job`
- * tool. Returns an error message when it can't.
+ * Cancels a job at any point before it is delivered: waiting, rendering (the
+ * worker stops within ~15 s and never posts it), at review or a publish time,
+ * or failed and due a retry. Shared by the MCP `cancel_job` tool. Returns an
+ * error message when it can't.
  */
 export async function cancelJob(
   deps: Pick<AppDeps, 'jobsRepo'>,
   job: JobRow,
 ): Promise<string | null> {
-  if (IN_FLIGHT.has(job.status)) {
-    return `Job is "${job.status}" (rendering now); cancel it once it reaches review or fails`;
-  }
   try {
     assertJobTransition(job.status, 'cancelled');
   } catch {

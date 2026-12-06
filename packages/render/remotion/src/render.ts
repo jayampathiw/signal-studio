@@ -3,7 +3,7 @@ import { join, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 import { bundle } from '@remotion/bundler';
-import { renderMedia, selectComposition } from '@remotion/renderer';
+import { makeCancelSignal, renderMedia, selectComposition } from '@remotion/renderer';
 import type { TimelineT as Timeline } from '@signal-studio/core/schemas';
 import { registerEngine } from '@signal-studio/render-core/engine';
 // timeline.v1 (zod) — a strict superset of every field this file and its
@@ -21,7 +21,10 @@ const isRemoteUrl = (p: string) => /^https?:\/\//i.test(p);
 const remotionEngine = {
   name: 'remotion',
 
-  async render(timeline: Timeline, { outputDir }: { outputDir: string }): Promise<string> {
+  async render(
+    timeline: Timeline,
+    { outputDir, signal }: { outputDir: string; signal?: AbortSignal },
+  ): Promise<string> {
     mkdirSync(outputDir, { recursive: true });
 
     // Headless Chrome refuses file:// asset loads, so local scene/narration/watermark
@@ -57,12 +60,17 @@ const remotionEngine = {
       });
 
       const outputPath = join(outputDir, `${timeline.contentId}.mp4`);
+      // A cancelled job (cancel_job) stops the render mid-way.
+      signal?.throwIfAborted();
+      const { cancelSignal, cancel } = makeCancelSignal();
+      signal?.addEventListener('abort', () => cancel(), { once: true });
       await renderMedia({
         composition,
         serveUrl: bundled,
         codec: 'h264',
         outputLocation: outputPath,
         inputProps,
+        cancelSignal,
       });
 
       return outputPath;
