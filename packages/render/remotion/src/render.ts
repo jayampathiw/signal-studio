@@ -1,6 +1,8 @@
-import { mkdirSync, copyFileSync, rmSync, readdirSync } from 'fs';
+import { execFile } from 'child_process';
+import { mkdirSync, copyFileSync, renameSync, rmSync, readdirSync } from 'fs';
 import { join, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { promisify } from 'util';
 
 import { bundle } from '@remotion/bundler';
 import { makeCancelSignal, renderMedia, selectComposition } from '@remotion/renderer';
@@ -71,7 +73,13 @@ const remotionEngine = {
         outputLocation: outputPath,
         inputProps,
         cancelSignal,
+        // Measured on 2 cores (2026-12-06): ~12% faster than the default
+        // preset. Concurrency (+9%) and OffthreadVideo threads/cache (+11%,
+        // 1 GB) weren't worth their memory; nearly all the time is Chrome
+        // pulling full-size frames out of the clip.
+        x264Preset: 'veryfast',
       });
+      if (timeline.loudnorm) await normaliseLoudness(outputPath, timeline.loudnorm, signal);
 
       return outputPath;
     } finally {
@@ -82,6 +90,51 @@ const remotionEngine = {
     }
   },
 };
+
+// The same final pass as render-ffmpeg's: the whole mix (clips' own sound,
+// narration, music) brought to the project's loudness; video copied as is.
+async function normaliseLoudness(
+  file: string,
+  target: { targetLufs: number; maxTruePeakDb: number },
+  signal?: AbortSignal,
+): Promise<void> {
+  const { stdout } = await execFileAsync('ffprobe', [
+    '-v',
+    'error',
+    '-select_streams',
+    'a',
+    '-show_entries',
+    'stream=index',
+    '-of',
+    'csv=p=0',
+    file,
+  ]);
+  if (!stdout.trim()) return;
+  const tmp = `${file}.loudnorm.mp4`;
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      file,
+      '-c:v',
+      'copy',
+      '-af',
+      `loudnorm=I=${target.targetLufs}:TP=${target.maxTruePeakDb}:LRA=11`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-ar',
+      '48000',
+      tmp,
+    ],
+    { signal },
+  );
+  renameSync(tmp, file);
+}
+
+const execFileAsync = promisify(execFile);
 
 registerEngine(remotionEngine);
 export default remotionEngine;

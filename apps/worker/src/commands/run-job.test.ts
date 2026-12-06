@@ -2565,7 +2565,7 @@ test('runJob: a finished reel from source.url renders once with ffmpeg and stops
   }
 });
 
-test('runJob: watermark.logo false leaves the logo off a clips-overlay reel', async () => {
+test('runJob: watermark.logo false leaves the logo off a clips-overlay reel, which still gets the loudness target', async () => {
   const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
   try {
     const clipPath = path.join(workDir, 's1.mp4');
@@ -2596,6 +2596,9 @@ test('runJob: watermark.logo false leaves the logo off a clips-overlay reel', as
     assert.equal(deps.statusUpdates.at(-1), 'delivered');
     assert.equal(rendered[0]!.watermark!.path, undefined);
     assert.equal(rendered[0]!.watermark!.text, 'AI visualisation');
+    // A reel with text and narration still goes through Remotion, and gets
+    // the same loudness pass as a finished reel.
+    assert.deepEqual(rendered[0]!.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
