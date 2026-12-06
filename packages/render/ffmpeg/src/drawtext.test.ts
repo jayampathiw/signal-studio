@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 // Every character drawtext's inline text= used to trip on.
 const HARD = "L'Italia c'è: 7 su 10 % – prova\\ test, «fine»";
 
-// Mean brightness of the frame's top-left label area, 0–255.
+// Share of bright pixels in the frame's top-left label area.
 async function labelBrightness(file: string): Promise<number> {
   const { stdout } = await execFileAsync(
     'ffmpeg',
@@ -26,7 +26,7 @@ async function labelBrightness(file: string): Promise<number> {
       '-i',
       file,
       '-vf',
-      'crop=900:140:0:40,scale=1:1,format=gray',
+      'crop=900:140:0:40,format=gray',
       '-frames:v',
       '1',
       '-f',
@@ -35,7 +35,8 @@ async function labelBrightness(file: string): Promise<number> {
     ],
     { encoding: 'buffer' },
   );
-  return (stdout as Buffer)[0]!;
+  const pixels = stdout as Buffer;
+  return pixels.filter((v) => v > 128).length / pixels.length;
 }
 
 test('drawtext: a label with quotes, colon, percent, backslash and comma is drawn', async () => {
@@ -61,7 +62,7 @@ test('drawtext: a label with quotes, colon, percent, backslash and comma is draw
       `drawtext=${drawtextText(HARD)}:fontfile='${BEBAS_FONT}':fontsize=46:fontcolor=white:x=40:y=60`,
       labelled,
     );
-    assert.ok((await labelBrightness(labelled)) > 10, 'the label is drawn');
+    assert.ok((await labelBrightness(labelled)) > 0.05, 'the label is drawn');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
