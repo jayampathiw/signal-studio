@@ -1,5 +1,6 @@
 import {
   AbsoluteFill,
+  Img,
   Audio,
   OffthreadVideo,
   Sequence,
@@ -50,6 +51,8 @@ export type ClipsOverlayProps = {
   musicFadeOutSecs: number;
   cta?: { line1: string; line2: string; durationSecs: number };
   watermarkText?: string;
+  // The project's logo, bottom-right like CaseFile's.
+  watermarkUrl?: string;
 };
 
 export function shotDurationInFrames(scene: ClipsOverlaySceneProps, fps: number): number {
@@ -147,6 +150,12 @@ export const ClipsOverlay: React.FC<ClipsOverlayProps> = (props) => {
       )}
 
       {props.watermarkText && <Watermark text={props.watermarkText} />}
+      {props.watermarkUrl && (
+        <Img
+          src={resolveAsset(props.watermarkUrl)}
+          style={{ position: 'absolute', bottom: 32, right: 32, width: 160, opacity: 0.9 }}
+        />
+      )}
     </AbsoluteFill>
   );
 };

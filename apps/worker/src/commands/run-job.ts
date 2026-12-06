@@ -6,7 +6,13 @@ import { promisify } from 'node:util';
 
 import { resolveJob, type ResolvedJob } from '@signal-studio/core/resolve';
 import { StageRunner, type Job, type JobStageStore } from '@signal-studio/core/runner';
-import type { CarouselOutputT, ManifestT, TimelineT, ProjectT } from '@signal-studio/core/schemas';
+import {
+  OUTPUT_PLATFORMS,
+  type CarouselOutputT,
+  type ManifestT,
+  type TimelineT,
+  type ProjectT,
+} from '@signal-studio/core/schemas';
 import { createAssetsStage } from '@signal-studio/core/stages/assets';
 import { createPublishStage, type PublishFn } from '@signal-studio/core/stages/publish';
 import {
@@ -102,11 +108,7 @@ const FFMPEG_FPS = 25;
 // inline. `'yt'` is included even though no real example uses it yet, for
 // the same reason `publish-youtube.ts` already exists — so a future
 // 9:16/16:9 output pair with a YouTube leg doesn't need this map touched.
-const OUTPUT_TO_PLATFORM: Record<string, string> = {
-  fb: 'facebook',
-  ig: 'instagram',
-  yt: 'youtube',
-};
+const OUTPUT_TO_PLATFORM = OUTPUT_PLATFORMS;
 
 /**
  * P2.5 — `ss run-job --id`: the DB-backed counterpart to `run-local`. Reads
@@ -189,6 +191,8 @@ export type RunJobDeps = {
       outputId: string;
       shotAssets: Record<string, { clipPath: string; durationS: number }>;
       shotVoiceovers: Record<string, { path: string; durationS: number }>;
+      watermarkPath?: string;
+      watermarkText?: string;
     },
   ) => TimelineT;
   compileCaseFile: (params: CaseFileCompileParams) => TimelineT;
@@ -426,6 +430,10 @@ const clipsOverlayHandler: TemplateHandler = {
       },
     };
 
+    // The project's logo and label, like shorts-916; `watermark.logo: false`
+    // leaves the logo off a clip that already carries one.
+    const watermarkPath =
+      job.manifest.watermark.logo === false ? undefined : await downloadBrandWatermark(ctx);
     const timelines: Record<string, TimelineT> = {};
     for (const outputId of resolvedJob.outputs) {
       timelines[outputId] = deps.compileClipsOverlay(withMusic, {
@@ -433,6 +441,8 @@ const clipsOverlayHandler: TemplateHandler = {
         outputId,
         shotAssets,
         shotVoiceovers,
+        watermarkPath,
+        watermarkText: ctx.project.brand?.label ?? job.manifest.watermark.text,
       });
     }
     return { timelines, engine: 'remotion' };
@@ -736,8 +746,14 @@ const shorts916Handler: TemplateHandler = {
       throw new NonRetryableError('run-job: shorts-916 jobs require manifest.shorts916');
     }
 
+    // A shot's source.url image (fetched into uploads/<shot id>/) is the
+    // image for key <shot id> unless `images` names one already.
+    const images: Record<string, string> = { ...config.images };
+    for (const shot of job.manifest.shots) {
+      if (shot.image && !(shot.id in images)) images[shot.id] = shot.image;
+    }
     const imageLocalPaths: Record<string, string> = {};
-    for (const [key, filename] of Object.entries(config.images)) {
+    for (const [key, filename] of Object.entries(images)) {
       imageLocalPaths[key] = await downloadRawAsset(
         storage,
         job.id,
@@ -812,7 +828,11 @@ const shorts916Handler: TemplateHandler = {
         config,
         resolveImagePath: (key) => {
           const resolved = imageLocalPaths[key];
-          if (!resolved) throw new NonRetryableError(`run-job: no uploaded image for key "${key}"`);
+          if (!resolved) {
+            throw new NonRetryableError(
+              `run-job: no image for key "${key}" — add it to shorts916.images (an uploaded file) or add a shot { id: "${key}", source: { url } }`,
+            );
+          }
           return resolved;
         },
         sceneVo,
@@ -1453,7 +1473,15 @@ async function runLoadedJob(
       return;
     }
 
-    const runner = new StageRunner(deps.createStageStore(job.org_id));
+    const stageStore = deps.createStageStore(job.org_id);
+    const runner = new StageRunner(stageStore);
+    // compile and render don't run through StageRunner, so they log their
+    // own start; get_job reads the latest line as the job's current stage.
+    const progress = (stage: string, message: string) =>
+      stageStore.log(job.id, stage, message).catch((err: unknown) => {
+        logger.error('could not log job progress', { jobId: job.id, error: String(err) });
+      });
+    await progress('compile', 'running');
     const { timelines, engine } = await withStage('compile', () =>
       handler.compileOutputs({
         job: sourcedJob,
@@ -1473,7 +1501,12 @@ async function runLoadedJob(
     const render = engine === 'ffmpeg' ? deps.renderFfmpeg! : deps.render;
     const expectedFps = engine === 'ffmpeg' ? FFMPEG_FPS : REMOTION_FPS;
 
-    const stageJob: Job = { id: job.id, manifest: job.manifest, workDir: tmpDir };
+    // The same runner reruns the template's assets/tts stages before QA and
+    // publish (skipped when unchanged), so it must see the shots with their
+    // fetched clips: the raw manifest's source.url shots have none, which
+    // reran assets and failed every finished reel after rendering (jobs
+    // 5803ce52, 9779af62).
+    const stageJob: Job = { id: job.id, manifest: sourcedJob.manifest, workDir: tmpDir };
     const renderOutDir = path.join(tmpDir, 'out');
     const renderedVideoUrls: Record<string, string> = {};
     const reelVideos: Record<string, boolean> = {};
@@ -1491,6 +1524,7 @@ async function runLoadedJob(
       }
     > = {};
     for (const [outputId, timeline] of Object.entries(timelines)) {
+      await progress('render', `running (${outputId})`);
       const localPath = await withStage('render', () =>
         render(timeline, { outputDir: renderOutDir }),
       );

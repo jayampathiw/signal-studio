@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import type { Job, StageDefinition } from '../runner/index.ts';
+import { NonRetryableError } from '../state/index.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -156,8 +157,12 @@ function getShots(job: Job): AssetsShot[] {
 }
 
 function requireClip(shot: AssetsShot): string {
+  // A manifest problem, so retrying can't fix it (jobs 5803ce52/9779af62
+  // looped on this for ~80 min).
   if (!shot.clip) {
-    throw new Error(`assets stage: shot "${shot.id}" has no clip — nothing to normalise`);
+    throw new NonRetryableError(
+      `assets stage: shot "${shot.id}" has no clip — nothing to normalise`,
+    );
   }
   return shot.clip;
 }

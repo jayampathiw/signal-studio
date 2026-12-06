@@ -11,6 +11,7 @@ import { NonRetryableError } from '@signal-studio/core/state';
 
 import { createLogger } from './logger.ts';
 import {
+  isDriveFolder,
   isBlockedHost,
   pexelsMedia,
   resolveShotSources,
@@ -727,3 +728,9 @@ test('a share link that is not public (a sign-in page) fails for good and says h
       },
     );
   }));
+
+test('isDriveFolder spots a Drive folder link, which has no file to download', () => {
+  assert.equal(isDriveFolder('https://drive.google.com/drive/folders/1AbC?usp=sharing'), true);
+  assert.equal(isDriveFolder('https://drive.google.com/drive/u/0/folders/1AbC'), true);
+  assert.equal(isDriveFolder('https://drive.google.com/file/d/1AbC/view?usp=sharing'), false);
+});

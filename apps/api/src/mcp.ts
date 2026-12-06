@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { AppDeps } from './app.ts';
 import { ApproveError, approveGate } from './approve.ts';
-import { queueJob } from './queue.ts';
+import { cancelJob, deleteJob, queueJob } from './queue.ts';
 import { buildReviewMedia, ffmpegReviewMedia, summarizeMedia } from './review-media.ts';
 
 /**
@@ -34,15 +34,37 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
     'create_job',
     {
       title: 'Create job',
-      description: 'Create a new render job for a project from a manifest.v1 document.',
-      inputSchema: { projectSlug: z.string().min(1), manifest: Manifest },
+      description: CREATE_JOB_DESCRIPTION,
+      inputSchema: {
+        projectSlug: z.string().min(1),
+        manifest: Manifest,
+        dryRun: z.boolean().optional(),
+      },
     },
-    async ({ projectSlug, manifest }) => {
+    async ({ projectSlug, manifest, dryRun }) => {
       const project = await deps.projectsRepo.getBySlug(orgId, projectSlug);
       if (!project) {
         return {
           content: [{ type: 'text', text: `No project "${projectSlug}" for this org` }],
           isError: true,
+        };
+      }
+      const targets = new Set((project.config.publishTargets ?? []).map((t) => t.platform));
+      const missing = manifest.publish.filter((p) => !targets.has(p));
+      if (missing.length > 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Project "${projectSlug}" has no publish target for ${missing.join(', ')} (it has ${[...targets].join(', ') || 'none'})`,
+            },
+          ],
+          isError: true,
+        };
+      }
+      if (dryRun) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ valid: true, manifest }) }],
         };
       }
       const job = await deps.jobsRepo.create(orgId, project.id, manifest);
@@ -55,7 +77,7 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
     {
       title: 'Get job',
       description:
-        'Fetch a single job by id. `media` lists its rendered video links, assets_review proof images and published post links. `warnings` lists what QA flagged without failing the job (e.g. a long stretch with no narration) — mention them to the owner at review.',
+        'Fetch a single job by id. `media` lists its rendered video links (one per output), assets_review proof images and published post links. `warnings` lists what QA flagged without failing the job (e.g. a long stretch with no narration) — mention them to the owner at review. While it runs, `stage` is the latest step (assets, tts, compile, render, qa, publish) and when it started.',
       inputSchema: { id: z.string().min(1) },
     },
     async ({ id }) => {
@@ -69,7 +91,12 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
           (w) => `${s.stage_name}${s.output_id ? ` (${s.output_id})` : ''}: ${w}`,
         ),
       );
-      return { content: [{ type: 'text', text: JSON.stringify({ ...job, media, warnings }) }] };
+      const stage = ['dispatched', 'running'].includes(job.status)
+        ? await currentStage(deps, orgId, id)
+        : undefined;
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ...job, stage, media, warnings }) }],
+      };
     },
   );
 
@@ -109,6 +136,44 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
       const error = await queueJob(deps, job);
       if (error) return { content: [{ type: 'text', text: error }], isError: true };
       return { content: [{ type: 'text', text: JSON.stringify({ ...job, status: 'queued' }) }] };
+    },
+  );
+
+  server.registerTool(
+    'cancel_job',
+    {
+      title: 'Cancel job',
+      description:
+        "Cancel a job that isn't rendering right now: created, queued, waiting for review or a publish time, or failed (stops further retries). Nothing is posted afterwards. A job that is dispatched or running can be cancelled once it reaches review or fails.",
+      inputSchema: { id: z.string().min(1) },
+    },
+    async ({ id }) => {
+      const job = await deps.jobsRepo.getById(id);
+      if (!job || job.org_id !== orgId) {
+        return { content: [{ type: 'text', text: 'Job not found' }], isError: true };
+      }
+      const error = await cancelJob(deps, job);
+      if (error) return { content: [{ type: 'text', text: error }], isError: true };
+      return { content: [{ type: 'text', text: JSON.stringify({ ...job, status: 'cancelled' }) }] };
+    },
+  );
+
+  server.registerTool(
+    'delete_job',
+    {
+      title: 'Delete job',
+      description:
+        'Permanently delete a job and its log (e.g. a test or a failed attempt). Only for created, awaiting_assets, failed or cancelled jobs that posted nothing; cancel a waiting job first. Confirm with the owner before deleting.',
+      inputSchema: { id: z.string().min(1) },
+    },
+    async ({ id }) => {
+      const job = await deps.jobsRepo.getById(id);
+      if (!job || job.org_id !== orgId) {
+        return { content: [{ type: 'text', text: 'Job not found' }], isError: true };
+      }
+      const error = await deleteJob(deps, job);
+      if (error) return { content: [{ type: 'text', text: error }], isError: true };
+      return { content: [{ type: 'text', text: JSON.stringify({ deleted: id }) }] };
     },
   );
 
@@ -196,3 +261,23 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
 
   return server;
 }
+
+// The latest job_log line: StageRunner logs assets/tts/qa/publish, run-job
+// logs compile and render itself.
+async function currentStage(deps: AppDeps, orgId: string, jobId: string) {
+  const [last] = await deps.createJobStagesRepo(orgId).listRecent(jobId, 1);
+  return last ? { name: last.stage_name, message: last.message, at: last.created_at } : undefined;
+}
+
+const CREATE_JOB_DESCRIPTION = `Create a render job for a project from a manifest.v1 document; queue_job then starts it. With dryRun: true it only checks the manifest (schema, each template's rules, the project's publish targets) and creates nothing; use it before creating a job you're unsure of.
+
+Fields that trip people up:
+- visual.mode picks the template: clips-overlay, case-file, stills-kenburns, shorts-916, compilation or carousel. template must name the same one.
+- outputs are fb (the Facebook reel), ig or yt. Publishing to facebook needs "fb" in outputs.
+- A shot gets its picture or video from source.url (a public link; a Google Drive or Dropbox file shared as "Anyone with the link" works, a folder link doesn't) or from a file uploaded with presign_upload, named in shot.image or shot.clip. Never both. Narration is shot.voiceover_text.
+
+clips-overlay (video clips): overlay_text (the on-screen fact) and end_card are optional. For a finished reel (already edited, e.g. from Grok or Flow) send one shot with source.url and fit "clip", no overlay_text, no voiceover_text and no end_card. The result is the reel with the project's label (top left) and logo (bottom right) added; watermark.logo: false leaves the logo off. Example: {"version":"1","projectRef":"P2","template":"clips-overlay","visual":{"mode":"clips-overlay"},"outputs":["fb"],"publish":["facebook"],"audio":{"music":{"mode":"none"}},"shots":[{"id":"s1","fit":"clip","source":{"url":"https://drive.google.com/file/d/<id>/view?usp=sharing"}}],"captions":{"facebook":"…"}}
+
+shorts-916 (stills with Ken Burns, titles and narration): each shorts916.scenes[].image is the id of a shot with source.url, or a key of shorts916.images (uploaded file names; not links). Example: {"version":"1","projectRef":"P1","template":"shorts-916","visual":{"mode":"shorts-916"},"outputs":["fb"],"publish":["facebook"],"shots":[{"id":"s1","source":{"url":"https://drive.google.com/file/d/<id1>/view?usp=sharing"}},{"id":"s2","source":{"url":"https://drive.google.com/file/d/<id2>/view?usp=sharing"}}],"shorts916":{"output":"fb","scenes":[{"image":"s1","title":"…","vo":"…","target_duration_sec":6},{"image":"s2","vo":"…","target_duration_sec":6}]},"captions":{"facebook":"…"}}
+
+Review and posting: a project's gates (e.g. final_review) stop the job at awaiting_review:<gate> once rendered. Check it with get_review_media, then approve_gate; its publishAt (e.g. "2026-12-08T18:00:00+01:00") schedules the post, and the job waits at awaiting_publish_time until then.`;

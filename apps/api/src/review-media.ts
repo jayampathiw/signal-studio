@@ -70,7 +70,10 @@ export function summarizeMedia(artifacts: ArtifactRow[]): JobMedia {
   for (const a of sorted) {
     const meta = a.metadata ?? {};
     if (a.kind === 'video') {
-      media.videos.push({ outputId: String(meta.outputId ?? ''), url: a.url });
+      // A rerun records its render again; keep only the newest per output.
+      const outputId = String(meta.outputId ?? '');
+      media.videos = media.videos.filter((v) => v.outputId !== outputId);
+      media.videos.push({ outputId, url: a.url });
     } else if (a.kind === ASSETS_PROOF_KIND) {
       media.proofs.push({
         shotId: String(meta.shotId ?? ''),

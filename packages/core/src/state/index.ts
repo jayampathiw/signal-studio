@@ -97,7 +97,9 @@ const JOB_TRANSITIONS: Record<string, string[]> = {
   awaiting_publish_time: ['queued', 'cancelled', 'failed'],
   delivered: ['published', 'failed'],
   published: [],
-  failed: ['queued'],
+  // `cancelled`: a failed job pg-boss would otherwise retry; the worker
+  // won't run a cancelled one.
+  failed: ['queued', 'cancelled'],
   cancelled: [],
 };
 

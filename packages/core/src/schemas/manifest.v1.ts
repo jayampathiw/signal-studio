@@ -181,6 +181,9 @@ export const EndCard = z.object({
 
 export const Watermark = z.object({
   text: z.string().default('AI visualisation'),
+  // clips-overlay draws the project's logo (`brand.watermark`) unless this is
+  // false, e.g. a finished reel that already carries it.
+  logo: z.boolean().optional(),
 });
 
 export const Captions = z
@@ -212,12 +215,30 @@ export const InputJob = z.object({
   ref: z.string(),
 });
 
+// One per packages/templates/*. An enum so create_job refuses a typo
+// (job f4903aba's "stills") instead of the worker failing it later.
+export const VISUAL_MODES = [
+  'clips-overlay',
+  'case-file',
+  'stills-kenburns',
+  'shorts-916',
+  'compilation',
+  'carousel',
+] as const;
+
 export const Visual = z.object({
-  // Which render strategy the job uses (e.g. 'clips-overlay',
-  // 'stills-kenburns', 'shorts-916', 'case-file', 'carousel' — one per
-  // packages/templates/* per the plan's Phase 2/3 template list).
-  mode: z.string(),
+  // Which template renders the job; `template` must name the same one.
+  mode: z.enum(VISUAL_MODES),
 });
+
+// The platform each output id is rendered for. A job that publishes to a
+// platform needs that platform's output (the France Aujourd'hui test jobs
+// asked for output "shorts-916", so nothing was rendered for Facebook).
+export const OUTPUT_PLATFORMS: Record<string, string> = {
+  fb: 'facebook',
+  ig: 'instagram',
+  yt: 'youtube',
+};
 
 // P3.7 addition — `case-file`'s own top-level config (real job wiring),
 // distinct from `end_card` (a `clips-overlay`/`shorts-916` concept this
@@ -438,6 +459,32 @@ export const Manifest = z
     carousel: CarouselJobConfig.optional(),
   })
   .superRefine((manifest, ctx) => {
+    if (manifest.template !== manifest.visual.mode) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['template'],
+        message: `template must match visual.mode ("${manifest.visual.mode}"); visual.mode picks the template`,
+      });
+    }
+    manifest.outputs.forEach((output, i) => {
+      if (!OUTPUT_PLATFORMS[output]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['outputs', i],
+          message: `unknown output "${output}" (expected one of ${Object.keys(OUTPUT_PLATFORMS).join(', ')}; "fb" is the Facebook reel)`,
+        });
+      }
+    });
+    manifest.publish.forEach((platform, i) => {
+      const output = Object.keys(OUTPUT_PLATFORMS).find((o) => OUTPUT_PLATFORMS[o] === platform);
+      if (manifest.visual.mode !== 'carousel' && output && !manifest.outputs.includes(output)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['publish', i],
+          message: `publishing to ${platform} needs "${output}" in outputs`,
+        });
+      }
+    });
     // `stills-kenburns`/`shorts-916`/`carousel` carry their scenes/slides in
     // their own top-level config block instead of `shots[]` — every other
     // template still needs at least one shot (the `shots[].min(1)` rule
@@ -538,11 +585,63 @@ export const Manifest = z
       });
     }
 
+    if (manifest.visual.mode === 'compilation' && !manifest.end_card) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['end_card'],
+        message: 'end_card is required when visual.mode is "compilation"',
+      });
+    }
+
     if (manifest.visual.mode === 'carousel' && !manifest.carousel) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['carousel'],
         message: 'manifest.carousel is required when visual.mode is "carousel"',
+      });
+    }
+
+    // A scene's image names a key of shorts916.images (an uploaded file) or a
+    // shot whose image comes from source.url (run-job adds it under the
+    // shot's id). These used to fail only at render (jobs 18dae6fe, 547f27ef).
+    if (manifest.visual.mode === 'shorts-916') {
+      const config = manifest.shorts916;
+      if (!config) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['shorts916'],
+          message: 'manifest.shorts916 is required when visual.mode is "shorts-916"',
+        });
+        return;
+      }
+      for (const [key, file] of Object.entries(config.images)) {
+        if (/^https?:\/\//i.test(file)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['shorts916', 'images', key],
+            message: `images values name uploaded files, not links — add a shot { id: "${key}", source: { url } } instead and use "${key}" as the scene's image`,
+          });
+        }
+      }
+      const sourced = new Set(manifest.shots.filter((s) => s.source || s.image).map((s) => s.id));
+      config.scenes.forEach((scene, i) => {
+        if (!scene.image && !scene.end_card_v2) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['shorts916', 'scenes', i, 'image'],
+            message: `scene ${i + 1} needs an image (a key of shorts916.images, or the id of a shot with source.url)`,
+          });
+        }
+        for (const field of ['image', 'image2'] as const) {
+          const key = scene[field];
+          if (key && !(key in config.images) && !sourced.has(key)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['shorts916', 'scenes', i, field],
+              message: `scene ${i + 1} ${field} "${key}" is neither a key of shorts916.images nor the id of a shot with source.url`,
+            });
+          }
+        }
       });
     }
   });
