@@ -44,7 +44,13 @@ function resolveFormat(aspectRatio: TimelineT['aspectRatio']): {
 const ffmpegEngine = {
   name: 'ffmpeg',
 
-  async render(timeline: TimelineT, opts: { outputDir: string }): Promise<string> {
+  async render(
+    timeline: TimelineT,
+    opts: { outputDir: string; signal?: AbortSignal },
+  ): Promise<string> {
+    // A cancelled job (cancel_job) stops between scenes and passes, and the
+    // clip, logo and loudness passes kill their ffmpeg.
+    const signal = opts.signal;
     mkdirSync(opts.outputDir, { recursive: true });
     const workDir = path.join(opts.outputDir, `_work_${timeline.contentId}`);
     mkdirSync(workDir, { recursive: true });
@@ -53,8 +59,9 @@ const ffmpegEngine = {
     try {
       const scenePaths: string[] = [];
       for (const scene of timeline.scenes) {
+        signal?.throwIfAborted();
         if (scene.source?.type === 'video') {
-          scenePaths.push(await buildVideoScene(scene, workDir, format));
+          scenePaths.push(await buildVideoScene(scene, workDir, format, signal));
         } else if (scene.cuts?.length) {
           const out = await buildStillsScene(
             scene.id,
@@ -89,6 +96,7 @@ const ffmpegEngine = {
         }
       }
       if (!scenePaths.length) throw new Error('render-ffmpeg: timeline has no scenes');
+      signal?.throwIfAborted();
 
       const concatPath = path.join(workDir, 'concat.mp4');
       if (scenePaths.length === 1) {
@@ -139,6 +147,7 @@ const ffmpegEngine = {
         finalPath = mixedPath;
       }
 
+      signal?.throwIfAborted();
       const wm = timeline.watermark;
       const logoPath = wm?.path && existsSync(wm.path) ? wm.path : undefined;
       if (logoPath || wm?.text) {
@@ -163,47 +172,55 @@ const ffmpegEngine = {
           );
           last = 'lbl';
         }
-        await execFileAsync('ffmpeg', [
-          '-y',
-          ...inputs,
-          '-filter_complex',
-          filters.join(';'),
-          '-map',
-          `[${last}]`,
-          '-map',
-          '0:a?',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'fast',
-          '-pix_fmt',
-          'yuv420p',
-          '-c:a',
-          'copy',
-          wmPath,
-        ]);
+        await execFileAsync(
+          'ffmpeg',
+          [
+            '-y',
+            ...inputs,
+            '-filter_complex',
+            filters.join(';'),
+            '-map',
+            `[${last}]`,
+            '-map',
+            '0:a?',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'fast',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:a',
+            'copy',
+            wmPath,
+          ],
+          { signal },
+        );
         finalPath = wmPath;
       }
 
       if (timeline.loudnorm && (await hasAudio(finalPath))) {
         const normPath = path.join(workDir, 'loudnorm.mp4');
         const { targetLufs, maxTruePeakDb } = timeline.loudnorm;
-        await execFileAsync('ffmpeg', [
-          '-y',
-          '-i',
-          finalPath,
-          '-c:v',
-          'copy',
-          '-af',
-          `loudnorm=I=${targetLufs}:TP=${maxTruePeakDb}:LRA=11`,
-          '-c:a',
-          'aac',
-          '-b:a',
-          '192k',
-          '-ar',
-          '48000',
-          normPath,
-        ]);
+        await execFileAsync(
+          'ffmpeg',
+          [
+            '-y',
+            '-i',
+            finalPath,
+            '-c:v',
+            'copy',
+            '-af',
+            `loudnorm=I=${targetLufs}:TP=${maxTruePeakDb}:LRA=11`,
+            '-c:a',
+            'aac',
+            '-b:a',
+            '192k',
+            '-ar',
+            '48000',
+            normPath,
+          ],
+          { signal },
+        );
         finalPath = normPath;
       }
 
@@ -238,46 +255,51 @@ async function buildVideoScene(
   scene: TimelineT['scenes'][number],
   workDir: string,
   format: { width: number; height: number; fps: number },
+  signal?: AbortSignal,
 ): Promise<string> {
   const out = path.join(workDir, `${scene.id}.mp4`);
   const { width: w, height: h, fps } = format;
   const clip = scene.source!.localPath;
   const keepAudio = !scene.sourceMuted && (await hasAudio(clip));
-  await execFileAsync('ffmpeg', [
-    '-y',
-    '-ss',
-    String(scene.trimInSec ?? 0),
-    '-t',
-    String(scene.durationSecs),
-    '-i',
-    clip,
-    '-f',
-    'lavfi',
-    '-t',
-    String(scene.durationSecs),
-    '-i',
-    'anullsrc=channel_layout=stereo:sample_rate=48000',
-    '-map',
-    '0:v',
-    '-map',
-    keepAudio ? '0:a:0' : '1:a',
-    '-vf',
-    `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'fast',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-    '-shortest',
-    out,
-  ]);
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-ss',
+      String(scene.trimInSec ?? 0),
+      '-t',
+      String(scene.durationSecs),
+      '-i',
+      clip,
+      '-f',
+      'lavfi',
+      '-t',
+      String(scene.durationSecs),
+      '-i',
+      'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-map',
+      '0:v',
+      '-map',
+      keepAudio ? '0:a:0' : '1:a',
+      '-vf',
+      `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-shortest',
+      out,
+    ],
+    { signal },
+  );
   return out;
 }
 

@@ -169,6 +169,8 @@ const OUTPUT_TO_PLATFORM = OUTPUT_PLATFORMS;
 
 export type RunJobOptions = {
   jobId: string;
+  // How often a running job checks whether it was cancelled (cancel_job).
+  cancelPollMs?: number;
   // `publish`: the job's last review gate was approved — post the outputs
   // it already rendered (and passed QA on) instead of running it again.
   mode?: 'full' | 'publish';
@@ -217,12 +219,18 @@ export type RunJobDeps = {
     credentialRef: string,
   ) => CarouselPublishProvider;
   parseShotlistV2: (text: string) => ParsedShotlist;
-  render: (timeline: TimelineT, opts: { outputDir: string }) => Promise<string>;
+  render: (
+    timeline: TimelineT,
+    opts: { outputDir: string; signal?: AbortSignal },
+  ) => Promise<string>;
   // Used by `render-ffmpeg`-based templates (`stills-kenburns`,
   // `shorts-916`) — optional so a caller's `deps` that never touches either
   // template doesn't need to supply it; `renderJob`'s own dispatch throws a
   // clear error if a handler needs it but wasn't given one.
-  renderFfmpeg?: (timeline: TimelineT, opts: { outputDir: string }) => Promise<string>;
+  renderFfmpeg?: (
+    timeline: TimelineT,
+    opts: { outputDir: string; signal?: AbortSignal },
+  ) => Promise<string>;
   createPublishProviderFor: (platform: string, credentialRef: string) => PublishProvider;
   measureVideo: (localPath: string) => Promise<QaMeasurement>;
   detectBlackFrames: (localPath: string) => Promise<QaBlackSegment[]>;
@@ -266,6 +274,53 @@ const PATH_TO_RUNNING: Record<string, JobStatus[]> = {
 // would overwrite the job's real status.
 class JobNotRunnableError extends NonRetryableError {}
 
+// The owner cancelled the job (cancel_job) while this run was in flight. Not
+// a failure: the job stays `cancelled` and pg-boss doesn't retry it.
+export class JobCancelledError extends JobNotRunnableError {
+  readonly cancelled = true;
+}
+
+async function isCancelled(jobsRepo: JobsRepo, jobId: string): Promise<boolean> {
+  return (await jobsRepo.getById(jobId))?.status === 'cancelled';
+}
+
+// Checked right before anything is posted, so a cancel never lets a post out
+// even if the last poll was a few seconds ago.
+async function assertNotCancelled(jobsRepo: JobsRepo, jobId: string): Promise<void> {
+  if (await isCancelled(jobsRepo, jobId)) {
+    throw new JobCancelledError(`run-job: job "${jobId}" was cancelled`);
+  }
+}
+
+// Leaves `running` only if the job still is; a cancel that landed meanwhile
+// wins instead of being overwritten.
+async function leaveRunning(jobsRepo: JobsRepo, jobId: string, next: JobStatus): Promise<void> {
+  assertJobTransition('running', next);
+  if (!(await jobsRepo.updateStatusIf(jobId, 'running', next))) {
+    throw new JobCancelledError(`run-job: job "${jobId}" was cancelled`);
+  }
+}
+
+// Polls the job's status while it runs and aborts `signal` once it is
+// `cancelled`, so renders and stage loops stop at their next check.
+function watchForCancel(jobsRepo: JobsRepo, jobId: string, intervalMs: number, logger: Logger) {
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    isCancelled(jobsRepo, jobId)
+      .then((cancelled) => {
+        if (cancelled && !controller.signal.aborted) {
+          logger.info('job cancelled, stopping', { jobId });
+          controller.abort();
+        }
+      })
+      .catch((err: unknown) => {
+        logger.error('could not check for cancel', { jobId, error: String(err) });
+      });
+  }, intervalMs);
+  timer.unref();
+  return { signal: controller.signal, stop: () => clearInterval(timer) };
+}
+
 async function advanceToRunning(jobsRepo: JobsRepo, job: JobRow, logger: Logger): Promise<void> {
   const path_ = PATH_TO_RUNNING[job.status];
   if (!path_) {
@@ -276,7 +331,12 @@ async function advanceToRunning(jobsRepo: JobsRepo, job: JobRow, logger: Logger)
   let current: JobStatus = job.status;
   for (const next of path_) {
     assertJobTransition(current, next);
-    await jobsRepo.updateStatus(job.id, next);
+    // Only from the status it was in: a cancel in between stops it here.
+    if (!(await jobsRepo.updateStatusIf(job.id, current, next))) {
+      throw new JobNotRunnableError(
+        `run-job: job "${job.id}" left status "${current}" before it could run (cancelled?)`,
+      );
+    }
     logger.info(`job ${current} -> ${next}`, { jobId: job.id });
     current = next;
   }
@@ -325,6 +385,8 @@ export type TemplateHandlerCtx = {
   runner: StageRunner;
   deps: RunJobDeps;
   logger: Logger;
+  // Aborted when the job is cancelled mid-run.
+  signal: AbortSignal;
 };
 
 export type TemplateHandler = {
@@ -392,7 +454,7 @@ const clipsOverlayHandler: TemplateHandler = {
       }),
     );
 
-    const stageOutputs = await runner.run(stageJob);
+    const stageOutputs = await runner.run(stageJob, () => ctx.signal.aborted);
     const assetsOut = stageOutputs.get('assets:') as
       { durations: Record<string, number> } | undefined;
     if (!assetsOut) throw new Error('run-job: assets stage produced no outputs');
@@ -522,7 +584,7 @@ const caseFileHandler: TemplateHandler = {
         speed: resolvedJob.speed,
       }),
     );
-    const stageOutputs = await runner.run(stageJob);
+    const stageOutputs = await runner.run(stageJob, () => ctx.signal.aborted);
     const ttsOut = stageOutputs.get('tts:') as { durations: Record<string, number> } | undefined;
 
     const scenes = job.manifest.shots.map((shot) => ({
@@ -657,7 +719,7 @@ const stillsKenburnsHandler: TemplateHandler = {
         speed: resolvedJob.speed,
       }),
     );
-    const stageOutputs = await runner.run(stageJob);
+    const stageOutputs = await runner.run(stageJob, () => ctx.signal.aborted);
     const ttsOut = stageOutputs.get('tts:') as { durations: Record<string, number> } | undefined;
 
     const sceneCaptions: Record<string, CaptionWordChunk[]> = {};
@@ -909,7 +971,7 @@ const compilationHandler: TemplateHandler = {
         speed: resolvedJob.speed,
       }),
     );
-    const stageOutputs = await runner.run(stageJob);
+    const stageOutputs = await runner.run(stageJob, () => ctx.signal.aborted);
     const assetsOut = stageOutputs.get('assets:') as
       { durations: Record<string, number> } | undefined;
     if (!assetsOut) throw new Error('run-job: assets stage produced no outputs');
@@ -1093,14 +1155,12 @@ async function runCarouselJob(
     const afterRender = postRenderGates(resolvedJob.gates);
     if (afterRender.length > 0) {
       const next = `awaiting_review:${afterRender[0]}` as JobStatus;
-      assertJobTransition('running', next);
-      await deps.jobsRepo.updateStatus(job.id, next);
+      await leaveRunning(deps.jobsRepo, job.id, next);
       logger.info('job running -> awaiting_review (waiting for approval)', {
         gates: resolvedJob.gates,
       });
     } else {
-      assertJobTransition('running', 'delivered');
-      await deps.jobsRepo.updateStatus(job.id, 'delivered');
+      await leaveRunning(deps.jobsRepo, job.id, 'delivered');
       logger.info('job running -> delivered');
     }
   } finally {
@@ -1253,6 +1313,7 @@ async function runPublishOnly(
           manifest: { ...job.manifest, publish: postNow },
           workDir: tmpDir,
         };
+        await assertNotCancelled(deps.jobsRepo, job.id);
         const publishOutputs = await runner.run(stageJob);
         const posts = publishOutputs.get('publish:') as
           { posts: Record<string, { postId: string; url?: string }> } | undefined;
@@ -1267,15 +1328,13 @@ async function runPublishOnly(
       }
 
       if (deferred.length > 0) {
-        assertJobTransition('running', 'awaiting_publish_time');
-        await deps.jobsRepo.updateStatus(job.id, 'awaiting_publish_time');
+        await leaveRunning(deps.jobsRepo, job.id, 'awaiting_publish_time');
         logger.info('job running -> awaiting_publish_time', { publishAt: scheduleAt, deferred });
         return;
       }
     }
 
-    assertJobTransition('running', 'delivered');
-    await deps.jobsRepo.updateStatus(job.id, 'delivered');
+    await leaveRunning(deps.jobsRepo, job.id, 'delivered');
     logger.info('job running -> delivered (publish-only)');
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
@@ -1406,11 +1465,22 @@ async function failJob(
 export async function runJob(opts: RunJobOptions, deps: RunJobDeps, logger: Logger): Promise<void> {
   const job = await deps.jobsRepo.getById(opts.jobId);
   if (!job) throw new NonRetryableError(`run-job: no job found with id "${opts.jobId}"`);
+  const watch = watchForCancel(deps.jobsRepo, job.id, opts.cancelPollMs ?? 15_000, logger);
   try {
-    await runLoadedJob(opts, job, deps, logger);
+    await runLoadedJob(opts, job, deps, logger, watch.signal);
   } catch (err) {
+    // Whatever stopped it (an aborted render, a stage loop), a cancelled job
+    // is reported as cancelled, never recorded as failed.
+    if (
+      !(err instanceof JobNotRunnableError) &&
+      (watch.signal.aborted || (await isCancelled(deps.jobsRepo, job.id).catch(() => false)))
+    ) {
+      throw new JobCancelledError(`run-job: job "${job.id}" was cancelled`);
+    }
     await failJob(deps, job, err, opts.mode === 'publish' ? 'publish' : 'run-job', logger);
     throw err;
+  } finally {
+    watch.stop();
   }
 }
 
@@ -1419,6 +1489,7 @@ async function runLoadedJob(
   job: JobRow,
   deps: RunJobDeps,
   logger: Logger,
+  signal: AbortSignal,
 ): Promise<void> {
   const projectRow = await deps.projectsRepo.getById(job.project_id);
   if (!projectRow)
@@ -1464,6 +1535,7 @@ async function runLoadedJob(
         pexelsApiKey: process.env.PEXELS_API_KEY,
       }),
     );
+    signal.throwIfAborted();
     const sourcedJob =
       shots === job.manifest.shots ? job : { ...job, manifest: { ...job.manifest, shots } };
 
@@ -1485,9 +1557,7 @@ async function runLoadedJob(
           drawProof: deps.drawProof,
         }),
       );
-      const next: JobStatus = `awaiting_review:${ASSETS_REVIEW_GATE}`;
-      assertJobTransition('running', next);
-      await deps.jobsRepo.updateStatus(job.id, next);
+      await leaveRunning(deps.jobsRepo, job.id, `awaiting_review:${ASSETS_REVIEW_GATE}`);
       logger.info('job running -> awaiting_review (assets fetched, waiting for approval)');
       return;
     }
@@ -1512,8 +1582,10 @@ async function runLoadedJob(
         runner,
         deps,
         logger,
+        signal,
       }),
     );
+    signal.throwIfAborted();
     if (engine === 'ffmpeg' && !deps.renderFfmpeg) {
       throw new Error('run-job: this template needs deps.renderFfmpeg, none was supplied');
     }
@@ -1545,7 +1617,7 @@ async function runLoadedJob(
     for (const [outputId, timeline] of Object.entries(timelines)) {
       await progress('render', `running (${outputId})`);
       const localPath = await withStage('render', () =>
-        render(timeline, { outputDir: renderOutDir }),
+        render(timeline, { outputDir: renderOutDir, signal }),
       );
       outputLocalPaths[outputId] = localPath;
       // Real bug found running this for real (P3.6, 2026-09-24): the
@@ -1669,7 +1741,7 @@ async function runLoadedJob(
             : undefined,
       }),
     );
-    await runner.run(stageJob);
+    await runner.run(stageJob, () => signal.aborted);
 
     // Publish only fires here for a gate-free job — a gated job stops at
     // `awaiting_review` and is published by `runPublishOnly` once approved.
@@ -1702,6 +1774,7 @@ async function runLoadedJob(
           disclosureText: project.brand?.disclosure,
         }),
       );
+      await assertNotCancelled(deps.jobsRepo, job.id);
       const publishOutputs = await runner.run(stageJob);
       const posts = publishOutputs.get('publish:') as
         { posts: Record<string, { postId: string; url?: string }> } | undefined;
@@ -1719,14 +1792,12 @@ async function runLoadedJob(
     const afterRender = postRenderGates(resolvedJob.gates);
     if (afterRender.length > 0) {
       const next = `awaiting_review:${afterRender[0]}` as JobStatus;
-      assertJobTransition('running', next);
-      await deps.jobsRepo.updateStatus(job.id, next);
+      await leaveRunning(deps.jobsRepo, job.id, next);
       logger.info('job running -> awaiting_review (waiting for approval)', {
         gates: resolvedJob.gates,
       });
     } else {
-      assertJobTransition('running', 'delivered');
-      await deps.jobsRepo.updateStatus(job.id, 'delivered');
+      await leaveRunning(deps.jobsRepo, job.id, 'delivered');
       logger.info('job running -> delivered');
     }
   } finally {

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { NonRetryableError } from '@signal-studio/core/state';
 
+import { JobCancelledError } from './run-job.ts';
 import {
   handleJob,
   pingHealthcheckOnce,
@@ -456,4 +457,20 @@ test('workerCommand: P4.3 — no healthcheck interval runs at all when pingHealt
   await new Promise((r) => setTimeout(r, 20));
   signalHandlers.SIGTERM();
   await runPromise;
+});
+
+test('handleJob: a job cancelled mid-run completes quietly, with nothing reported or retried', async () => {
+  const reported: unknown[] = [];
+  await handleJob(
+    { jobId: 'job-1' },
+    {
+      runJob: async () => {
+        throw new JobCancelledError('run-job: job "job-1" was cancelled');
+      },
+      heartbeat: async () => {},
+      reportError: (err) => void reported.push(err),
+    },
+    createLogger({ level: 'error' }),
+  );
+  assert.deepEqual(reported, []);
 });

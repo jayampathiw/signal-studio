@@ -110,3 +110,40 @@ test('render-ffmpeg: a clip scene is fitted to the frame and loudness-normalised
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('render-ffmpeg: an aborted signal stops a clip render mid-way', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'render-ffmpeg-abort-'));
+  try {
+    const clip = path.join(dir, 'long.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=1080x1920:rate=30:duration=60',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      clip,
+    ]);
+    const controller = new AbortController();
+    const timeline = {
+      contentId: 'long',
+      aspectRatio: '9:16',
+      template: 'clips-overlay',
+      scenes: [{ id: 's1', durationSecs: 60, source: { localPath: clip, type: 'video' } }],
+    } as unknown as TimelineT;
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 500);
+    await assert.rejects(
+      ffmpegEngine.render(timeline, {
+        outputDir: path.join(dir, 'out'),
+        signal: controller.signal,
+      }),
+    );
+    assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

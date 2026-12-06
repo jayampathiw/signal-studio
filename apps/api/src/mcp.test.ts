@@ -546,7 +546,7 @@ test('create_job refuses what the worker would fail on, before any job exists', 
   assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, PROJECT_ID), []);
 });
 
-test('cancel_job cancels a waiting job and refuses one that is rendering', async () => {
+test('cancel_job cancels a failed job and one that is rendering, not a delivered one', async () => {
   const deps = fakeDeps();
   const client = await connectedClient(deps, ORG_ID);
   const create = async () =>
@@ -564,11 +564,18 @@ test('cancel_job cancels a waiting job and refuses one that is rendering', async
   assert.equal(ok.isError, undefined);
   assert.equal((await deps.jobsRepo.getById(failed.id))!.status, 'cancelled');
 
+  // The worker sees the status and stops the render (run-job's own tests).
   const running = await create();
   await deps.jobsRepo.updateStatus(running.id, 'running');
-  const refused = await client.callTool({ name: 'cancel_job', arguments: { id: running.id } });
+  const stopped = await client.callTool({ name: 'cancel_job', arguments: { id: running.id } });
+  assert.equal(stopped.isError, undefined);
+  assert.equal((await deps.jobsRepo.getById(running.id))!.status, 'cancelled');
+
+  const delivered = await create();
+  await deps.jobsRepo.updateStatus(delivered.id, 'delivered');
+  const refused = await client.callTool({ name: 'cancel_job', arguments: { id: delivered.id } });
   assert.equal(refused.isError, true);
-  assert.equal((await deps.jobsRepo.getById(running.id))!.status, 'running');
+  assert.equal((await deps.jobsRepo.getById(delivered.id))!.status, 'delivered');
 });
 
 test('delete_job removes a failed job but keeps one that posted', async () => {

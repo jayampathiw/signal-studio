@@ -144,7 +144,7 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
     {
       title: 'Cancel job',
       description:
-        "Cancel a job that isn't rendering right now: created, queued, waiting for review or a publish time, or failed (stops further retries). Nothing is posted afterwards. A job that is dispatched or running can be cancelled once it reaches review or fails.",
+        'Cancel a job before it is delivered: created, queued, rendering (the worker stops it within about 15 seconds), waiting for review or a publish time, or failed (stops further retries). Nothing is posted afterwards.',
       inputSchema: { id: z.string().min(1) },
     },
     async ({ id }) => {

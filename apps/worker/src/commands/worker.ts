@@ -148,6 +148,12 @@ export async function handleJob(
     await deps.runJob(payload.jobId, mode);
     logger.info('job completed', { jobId: payload.jobId });
   } catch (err) {
+    // The owner cancelled it mid-run (run-job's JobCancelledError): done, not
+    // a failure to report or retry.
+    if ((err as { cancelled?: boolean } | null)?.cancelled === true) {
+      logger.info('job cancelled', { jobId: payload.jobId });
+      return;
+    }
     const { retryable } = toFailedPayload(err, 'worker');
     logger.error('job failed', {
       jobId: payload.jobId,
