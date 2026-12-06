@@ -79,6 +79,39 @@ function fakeDeps(): AppDeps {
         },
       },
     ],
+    ...(['france-aujourdhui', 'vivere-in-italia'] as const).map((slug) => {
+      const fa = slug === 'france-aujourdhui';
+      return [
+        slug,
+        {
+          id: `project-${slug}`,
+          org_id: ORG_ID,
+          slug,
+          config: {
+            slug,
+            orgId: ORG_ID,
+            displayName: fa ? "France Aujourd'hui" : 'Vivere in Italia',
+            language: fa ? 'fr' : 'it',
+            timezone: fa ? 'Europe/Paris' : 'Europe/Rome',
+            refPrefix: fa ? 'FA_' : 'VI_',
+            brand: {
+              label: fa ? 'Visualisation IA' : 'Visualizzazione IA',
+              watermark: `brand/${slug}/logo.png`,
+            },
+            gates: ['final_review'],
+            publishTargets: [{ platform: 'facebook', credentialRef: fa ? 'FR' : 'VI' }],
+            defaults: { template: 'clips-overlay', voice: 'none', speed: 1, outputs: ['fb'] },
+            providers: {
+              tts: 'kokoro-js',
+              captions: 'whisper',
+              image: 'fal',
+              storage: 'local',
+              publish: 'facebook',
+            },
+          },
+        },
+      ] as const;
+    }),
   ]);
   const projectsRepo = {
     async getBySlug(orgId: string, slug: string) {
@@ -470,8 +503,10 @@ test('the server advertises the planned tools plus queue/cancel/delete and get_r
     'create_job',
     'delete_job',
     'get_job',
+    'get_project',
     'get_review_media',
     'list_jobs',
+    'list_projects',
     'presign_upload',
     'queue_job',
   ]);
@@ -667,4 +702,110 @@ test('the create_job examples are valid manifests', () => {
     const result = Manifest.safeParse(example);
     assert.equal(result.success, true, JSON.stringify(!result.success && result.error.issues));
   }
+});
+
+function viManifest(overrides: Record<string, unknown> = {}) {
+  return {
+    version: '1',
+    projectRef: 'VI_2026-12-08_P1_immacolata',
+    template: 'clips-overlay',
+    visual: { mode: 'clips-overlay' },
+    outputs: ['fb'],
+    publish: ['facebook'],
+    audio: { music: { mode: 'none' } },
+    shots: [{ id: 's1', fit: 'clip', source: { url: 'https://drive.google.com/file/d/x/view' } }],
+    captions: {
+      facebook: "L'IMMACOLATA\n\nOggi si accende l'albero.\n\nImmagini generate con IA.",
+      hashtags_facebook: ['#VivereInItalia'],
+    },
+    ...overrides,
+  };
+}
+
+test("create_job: a VI job without gates gets the project's final_review", async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const result = await client.callTool({
+    name: 'create_job',
+    arguments: { projectSlug: 'vivere-in-italia', manifest: viManifest() },
+  });
+  assert.equal(result.isError, undefined, firstText(result as never));
+  assert.deepEqual(JSON.parse(firstText(result as never)).manifest.gates, ['final_review']);
+});
+
+test('create_job: gates: [] with publish, an FA ref and a French caption on VI are refused', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const refused = async (manifest: Record<string, unknown>) => {
+    const result = await client.callTool({
+      name: 'create_job',
+      arguments: { projectSlug: 'vivere-in-italia', manifest, dryRun: true },
+    });
+    assert.equal(result.isError, true);
+    return firstText(result as never);
+  };
+  assert.match(await refused(viManifest({ gates: [] })), /gates: \[\] with publish/);
+  assert.match(
+    await refused(viManifest({ projectRef: 'FA_test' })),
+    /France Aujourd'hui reference/,
+  );
+  assert.match(
+    await refused(viManifest({ captions: { facebook: 'Un titre\n\nImages générées par IA' } })),
+    /images générées par ia/,
+  );
+  assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, 'project-vivere-in-italia'), []);
+});
+
+test('create_job: gates: [] is fine for a review-only job, and dryRun may come as a string', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const result = await client.callTool({
+    name: 'create_job',
+    arguments: {
+      projectSlug: 'vivere-in-italia',
+      manifest: viManifest({ gates: [], publish: [] }),
+      dryRun: 'true',
+    },
+  });
+  assert.equal(result.isError, undefined, firstText(result as never));
+  assert.equal(JSON.parse(firstText(result as never)).valid, true);
+  assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, 'project-vivere-in-italia'), []);
+});
+
+test("get_project reports the page Graph returns for the project's token, never the token", async () => {
+  const deps: AppDeps = {
+    ...fakeDeps(),
+    checkFacebookPage: async (pageRef) => ({
+      pageRef,
+      configuredPageId: '1149687218219932',
+      tokenPageId: '1149687218219932',
+      pageName: 'Vivere in Italia',
+      tokenValid: true,
+      tokenExpiresAt: null,
+      scopes: ['pages_manage_posts'],
+    }),
+  };
+  const client = await connectedClient(deps, ORG_ID);
+  const result = await client.callTool({
+    name: 'get_project',
+    arguments: { slug: 'vivere-in-italia' },
+  });
+  const info = JSON.parse(firstText(result as never));
+  assert.equal(info.language, 'it');
+  assert.equal(info.timezone, 'Europe/Rome');
+  assert.equal(info.label, 'Visualizzazione IA');
+  assert.deepEqual(info.defaults, { outputs: ['fb'], gates: ['final_review'] });
+  assert.deepEqual(info.facebook, {
+    pageId: '1149687218219932',
+    pageNameFromGraph: 'Vivere in Italia',
+    tokenValid: true,
+    tokenExpiresAt: null,
+    scopes: ['pages_manage_posts'],
+  });
+
+  const list = await client.callTool({ name: 'list_projects', arguments: {} });
+  assert.deepEqual(
+    JSON.parse(firstText(list as never)).map((p: { slug: string }) => p.slug),
+    ['test-project', 'france-aujourdhui', 'vivere-in-italia'],
+  );
 });

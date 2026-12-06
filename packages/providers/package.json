@@ -21,6 +21,7 @@
     "./image-fal": "./src/image-fal.ts",
     "./image-user": "./src/image-user.ts",
     "./captions-faster-whisper": "./src/captions-faster-whisper.ts",
+    "./facebook-page": "./src/facebook-page.ts",
     "./publish-facebook": "./src/publish-facebook.ts",
     "./publish-facebook-carousel": "./src/publish-facebook-carousel.ts",
     "./publish-youtube": "./src/publish-youtube.ts"

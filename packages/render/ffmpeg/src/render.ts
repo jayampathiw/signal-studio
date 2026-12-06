@@ -12,7 +12,7 @@
 // video `source` is the clip itself, re-encoded to the frame.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -20,6 +20,7 @@ import type { TimelineT } from '@signal-studio/core/schemas';
 import { registerEngine } from '@signal-studio/render-core/engine';
 
 import { buildAudioMix } from './audio-mix.ts';
+import { drawtextText } from './drawtext.ts';
 import { buildEndCardScene } from './end-card.ts';
 import { BEBAS_FONT } from './fonts.ts';
 import { applySoundDesign } from './sound-design-mix.ts';
@@ -164,11 +165,8 @@ const ffmpegEngine = {
           last = 'logo';
         }
         if (wm?.text) {
-          // textfile= sidesteps drawtext's escaping of quotes, colons and commas.
-          const textFile = path.join(workDir, 'label.txt');
-          writeFileSync(textFile, wm.text);
           filters.push(
-            `[${last}]drawtext=textfile='${textFile}':fontfile='${BEBAS_FONT}':fontsize=46:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=14:x=40:y=60[lbl]`,
+            `[${last}]drawtext=${drawtextText(wm.text)}:fontfile='${BEBAS_FONT}':fontsize=46:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=14:x=40:y=60[lbl]`,
           );
           last = 'lbl';
         }

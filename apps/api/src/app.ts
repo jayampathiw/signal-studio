@@ -14,6 +14,7 @@ import type {
   UserOrgsRepo,
 } from '@signal-studio/db/repos';
 import type { StorageProvider } from '@signal-studio/providers/contracts';
+import type { FacebookPageCheck } from '@signal-studio/providers/facebook-page';
 import { cors } from 'hono/cors';
 
 import { ApproveError, approveGate } from './approve.ts';
@@ -140,6 +141,8 @@ export type AppDeps = {
   corsOrigins?: string[];
   // MCP `get_review_media` — defaults to real ffmpeg; tests pass fakes.
   reviewMedia?: ReviewMediaDeps;
+  // MCP `get_project`'s live page check — defaults to Graph; tests pass fakes.
+  checkFacebookPage?: (pageRef: string) => Promise<FacebookPageCheck>;
 };
 
 export function createApp(deps: AppDeps) {

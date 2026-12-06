@@ -74,15 +74,26 @@ function hashtagLine(tags?: string[]): string {
   return (tags ?? []).map((h) => `#${h.replace(/^#/, '')}`).join(' ');
 }
 
+const normalise = (t?: string) =>
+  (t ?? '')
+    .toLowerCase()
+    .replace(/[.!\s]+$/u, '')
+    .replace(/\s+/g, ' ');
+
 function buildCaption(
   platform: string,
   manifest: PublishManifest,
   disclosureText?: string,
 ): { caption: string; title?: string; tags?: string[] } {
   const c = manifest.captions ?? {};
-  const disclosureLine = manifest.disclosure
+  const disclosure = manifest.disclosure
     ? (manifest.end_card?.disclosure ?? disclosureText ?? '')
     : '';
+  // Not added a second time when the caption already ends with it.
+  const written = [c.facebook, c.facebook_question, c.instagram, c.youtube_description]
+    .map(normalise)
+    .join(' ');
+  const disclosureLine = disclosure && written.includes(normalise(disclosure)) ? '' : disclosure;
 
   if (platform === 'facebook') {
     const parts = [

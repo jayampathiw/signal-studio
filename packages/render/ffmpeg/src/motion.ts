@@ -13,29 +13,10 @@
 // at 1.0 → static frames) — this is also why this package's own pre-P3.1
 // `kenburns.js` stub (now replaced) is wrong to use zoompan.
 
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-
+import { drawtextText } from './drawtext.ts';
 import { BEBAS_FONT } from './fonts.ts';
 import { resolvePlacement } from './placement.ts';
 import { measureSegments } from './text-metrics.ts';
-
-// ffmpeg drawtext's inline `text='...'` escaping for embedded single quotes
-// (close-quote, escaped-quote, reopen-quote) does not actually render on
-// some ffmpeg builds — the whole filter silently falls back to a default
-// font and draws nothing. Write the text to a scratch file and use
-// `textfile=` instead, same workaround the original file used.
-const DRAWTEXT_SCRATCH_DIR = path.join(os.tmpdir(), 'signal-studio-drawtext');
-
-function textFilePath(text: string): string {
-  if (!existsSync(DRAWTEXT_SCRATCH_DIR)) mkdirSync(DRAWTEXT_SCRATCH_DIR, { recursive: true });
-  const hash = createHash('sha1').update(text).digest('hex');
-  const filePath = path.join(DRAWTEXT_SCRATCH_DIR, `${hash}.txt`);
-  if (!existsSync(filePath)) writeFileSync(filePath, text, 'utf-8');
-  return filePath;
-}
 
 export const W = 1920;
 export const H = 1080;
@@ -278,7 +259,6 @@ export function buildDrawtext(
 }
 
 function buildLegacyDrawtext({ at_sec, text, style, font_path }: LegacyOverlay): string {
-  const safe = escapeDrawtext(text);
   const font = font_path ? `:fontfile='${font_path}'` : '';
 
   const styleMap: Record<string, string> = {
@@ -290,9 +270,9 @@ function buildLegacyDrawtext({ at_sec, text, style, font_path }: LegacyOverlay):
 
   if (at_sec != null) {
     const end_sec = at_sec + 4;
-    return `drawtext=text='${safe}':${params}:enable='between(t,${at_sec},${end_sec})'`;
+    return `drawtext=${drawtextText(text)}:${params}:enable='between(t,${at_sec},${end_sec})'`;
   }
-  return `drawtext=text='${safe}':${params}`;
+  return `drawtext=${drawtextText(text)}:${params}`;
 }
 
 // Tier 1 — hero card. Splits `text` into up to 3 segments around
@@ -350,10 +330,9 @@ function buildHeroCard(
 
   let cumulative = 0;
   const filters = segments.map((seg, i) => {
-    const file = textFilePath(seg.text);
     const x = i === 0 ? x0Expr : `(${x0Expr})+${cumulative.toFixed(2)}`;
     cumulative += widths[i];
-    let params = `textfile='${file}':fontfile='${BEBAS_FONT}':fontsize=${heroFontsize}:fontcolor=${seg.color}:x='${x}':y='${yPos}'`;
+    let params = `${drawtextText(seg.text)}:fontfile='${BEBAS_FONT}':fontsize=${heroFontsize}:fontcolor=${seg.color}:x='${x}':y='${yPos}'`;
     if (alphaExpr) params += `:alpha='${alphaExpr}'`;
     if (enableExpr) params += `:enable='${enableExpr}'`;
     return `drawtext=${params}`;
@@ -393,11 +372,10 @@ function buildCaptionAccent(
   let cumulative = 0;
   const filters: string[] = [];
   words.forEach((w, i) => {
-    const file = textFilePath(texts[i]);
     const x = i === 0 ? x0Expr : `(${x0Expr})+${cumulative.toFixed(2)}`;
     cumulative += widths[i];
     const common =
-      `textfile='${file}':fontfile='${BEBAS_FONT}':fontsize=${fontsize}` +
+      `${drawtextText(texts[i])}:fontfile='${BEBAS_FONT}':fontsize=${fontsize}` +
       `:x='${x}':y='${geometry.captionY}':borderw=3:bordercolor=black@0.8`;
     filters.push(
       `drawtext=${common}:fontcolor=${CREAM}:alpha='${alphaExpr}':enable='${phraseEnable}'`,
@@ -423,18 +401,13 @@ function buildStandaloneAccent(
   const dur = durationSec ?? 1;
   const end = atSec + dur;
   const placement = resolvePlacement(zone);
-  const file = textFilePath(text);
   const alphaExpr =
     `if(lt(t-${atSec}\\,${REVEAL_FADE})\\,(t-${atSec})/${REVEAL_FADE}\\,` +
     `if(lt(t\\,${(end - REVEAL_FADE).toFixed(3)})\\,1\\,max(0\\,(${end.toFixed(3)}-t)/${REVEAL_FADE})))`;
   const enableExpr = `between(t\\,${atSec}\\,${end.toFixed(3)})`;
   return (
-    `drawtext=textfile='${file}':fontfile='${BEBAS_FONT}':fontsize=${geometry.revealFontsize}` +
+    `drawtext=${drawtextText(text)}:fontfile='${BEBAS_FONT}':fontsize=${geometry.revealFontsize}` +
     `:fontcolor=${AMBER}:x='${placement.x}':y='${placement.y}':borderw=2:bordercolor=black@0.8` +
     `:alpha='${alphaExpr}':enable='${enableExpr}'`
   );
-}
-
-function escapeDrawtext(t: string): string {
-  return String(t).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/'/g, "'\\''");
 }

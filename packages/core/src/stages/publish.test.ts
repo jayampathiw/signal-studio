@@ -214,3 +214,28 @@ test("publish stage: with no end card, the project's disclosure closes the capti
   assert.match(captions[1]!, /\n\nAI-narrated\.$/);
   assert.match(captions[2]!, /#ocean$/);
 });
+
+test('publish stage: a caption that already has the disclosure line does not get it twice', async () => {
+  const captions: string[] = [];
+  const publish: PublishFn = async (args) => {
+    captions.push(args.caption);
+    return { postId: 'p1' };
+  };
+  await createPublishStage({
+    publish,
+    publishTargets: { facebook: 'VI' },
+    renderedVideoUrls: { facebook: 'https://cdn/fb.mp4' },
+    disclosureText: 'Immagini generate con IA.',
+  }).run({
+    job: job({
+      end_card: undefined,
+      captions: {
+        facebook: 'TITOLO\n\nLa storia.\n\nImmagini generate con IA.',
+        hashtags_facebook: ['VivereInItalia'],
+      },
+    }),
+    cancelled: () => false,
+  });
+
+  assert.equal(captions[0], 'TITOLO\n\nLa storia.\n\nImmagini generate con IA.\n\n#VivereInItalia');
+});

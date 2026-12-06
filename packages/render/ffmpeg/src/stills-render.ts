@@ -21,8 +21,9 @@ import type {
   KenBurnsOverlayT as KenBurnsOverlay,
 } from '@signal-studio/core/schemas';
 
-import { buildMotionFilter, type Overlay } from './motion.ts';
+import { drawtextText } from './drawtext.ts';
 import { SERIF_FONT } from './fonts.ts';
+import { buildMotionFilter, type Overlay } from './motion.ts';
 import { measureTextWidth } from './text-metrics.ts';
 
 const execFileAsync = promisify(execFile);
@@ -85,7 +86,6 @@ export async function buildTextCard(
     return;
   }
 
-  const safe = text.replace(/\\/g, '\\\\').replace(/'/g, "'\\''");
   const MIN_CARD_FONTSIZE = 32;
   const BASE_CARD_FONTSIZE = 72;
   const maxTextWidth = fW * 0.92;
@@ -94,7 +94,7 @@ export async function buildTextCard(
     rawWidth > maxTextWidth
       ? Math.max(MIN_CARD_FONTSIZE, Math.floor((BASE_CARD_FONTSIZE * maxTextWidth) / rawWidth))
       : BASE_CARD_FONTSIZE;
-  const dt = `drawtext=text='${safe}':fontfile='${SERIF_FONT}':fontcolor=white:fontsize=${cardFontsize}:x=(w-text_w)/2:y=(h-text_h)/2`;
+  const dt = `drawtext=${drawtextText(text)}:fontfile='${SERIF_FONT}':fontcolor=white:fontsize=${cardFontsize}:x=(w-text_w)/2:y=(h-text_h)/2`;
   await execFileAsync('ffmpeg', [
     '-y',
     '-f',
