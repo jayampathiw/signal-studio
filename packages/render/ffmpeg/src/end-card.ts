@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { drawtextText } from './drawtext.ts';
 import { BEBAS_FONT, SERIF_FONT } from './fonts.ts';
 import { measureTextWidth } from './text-metrics.ts';
 import { AR } from './stills-render.ts';
@@ -19,10 +20,6 @@ const AMBER = '0xe8a559';
 const NAVY_BG = '0x0f1f33';
 
 const DEFAULT_FORMAT = { width: 1080, height: 1920, fps: 25 };
-
-function esc(t: string): string {
-  return t.replace(/\\/g, '\\\\').replace(/'/g, "'\\''");
-}
 
 export async function buildEndCardV2(
   title: string,
@@ -43,8 +40,8 @@ export async function buildEndCardV2(
   const subW = measureTextWidth(SERIF_FONT, subBase, subtitle);
   const subSize = subW > maxWidth ? Math.max(24, Math.floor((subBase * maxWidth) / subW)) : subBase;
 
-  const dt1 = `drawtext=text='${esc(title)}':fontfile='${BEBAS_FONT}':fontcolor=${CREAM}:fontsize=${titleSize}:x=(w-text_w)/2:y=h*0.44`;
-  const dt2 = `drawtext=text='${esc(subtitle)}':fontfile='${SERIF_FONT}':fontcolor=${AMBER}:fontsize=${subSize}:x=(w-text_w)/2:y=h*0.44+${titleSize}+40`;
+  const dt1 = `drawtext=${drawtextText(title)}:fontfile='${BEBAS_FONT}':fontcolor=${CREAM}:fontsize=${titleSize}:x=(w-text_w)/2:y=h*0.44`;
+  const dt2 = `drawtext=${drawtextText(subtitle)}:fontfile='${SERIF_FONT}':fontcolor=${AMBER}:fontsize=${subSize}:x=(w-text_w)/2:y=h*0.44+${titleSize}+40`;
 
   await execFileAsync('ffmpeg', [
     '-y',

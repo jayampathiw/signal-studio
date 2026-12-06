@@ -38,7 +38,7 @@ test('buildMotionFilter: portrait frame (height > width) still resolves without 
 
 test('buildDrawtext: legacy overlay with no at_sec has no enable window', () => {
   const dt = buildDrawtext({ text: 'hello', style: 'stamp' });
-  assert.ok(dt?.startsWith("drawtext=text='hello'"));
+  assert.match(dt ?? '', /^drawtext=textfile='[^']+\.txt':expansion=none:/);
   assert.ok(!dt?.includes('enable='));
 });
 

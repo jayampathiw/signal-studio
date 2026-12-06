@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { checkJobForProject, withDefaultGates } from '@signal-studio/core/project-guards';
 import { resolveJob } from '@signal-studio/core/resolve';
-import { Manifest } from '@signal-studio/core/schemas';
+import { Manifest, type ProjectT } from '@signal-studio/core/schemas';
+import { checkFacebookPage, type FacebookPageCheck } from '@signal-studio/providers/facebook-page';
 import { z } from 'zod';
 
 import type { AppDeps } from './app.ts';
@@ -37,11 +39,15 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
       description: CREATE_JOB_DESCRIPTION,
       inputSchema: {
         projectSlug: z.string().min(1),
-        manifest: Manifest,
-        dryRun: z.boolean().optional(),
+        manifest: CreateJobManifest,
+        // Some clients send booleans as strings.
+        dryRun: z.preprocess(
+          (v) => (v === 'true' ? true : v === 'false' ? false : v),
+          z.boolean().optional(),
+        ),
       },
     },
-    async ({ projectSlug, manifest, dryRun }) => {
+    async ({ projectSlug, manifest: given, dryRun }) => {
       const project = await deps.projectsRepo.getBySlug(orgId, projectSlug);
       if (!project) {
         return {
@@ -50,7 +56,7 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
         };
       }
       const targets = new Set((project.config.publishTargets ?? []).map((t) => t.platform));
-      const missing = manifest.publish.filter((p) => !targets.has(p));
+      const missing = given.publish.filter((p) => !targets.has(p));
       if (missing.length > 0) {
         return {
           content: [
@@ -62,6 +68,16 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
           isError: true,
         };
       }
+      const gatesGiven = !given.gates.includes(PROJECT_GATES);
+      const manifest = gatesGiven ? given : withDefaultGates(given, project.config);
+      const others = (await deps.projectsRepo.listByOrg(orgId)).map((p) => p.config);
+      const problems = checkJobForProject(manifest, project.config, others, gatesGiven);
+      if (problems.length > 0) {
+        return {
+          content: [{ type: 'text', text: `Not created: ${problems.join('; ')}` }],
+          isError: true,
+        };
+      }
       if (dryRun) {
         return {
           content: [{ type: 'text', text: JSON.stringify({ valid: true, manifest }) }],
@@ -69,6 +85,47 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
       }
       const job = await deps.jobsRepo.create(orgId, project.id, manifest);
       return { content: [{ type: 'text', text: JSON.stringify(job) }] };
+    },
+  );
+
+  server.registerTool(
+    'list_projects',
+    {
+      title: 'List projects',
+      description:
+        'List the projects (pages) jobs can be created on: slug, name, language and timezone.',
+      inputSchema: {},
+    },
+    async () => {
+      const projects = (await deps.projectsRepo.listByOrg(orgId)).map(({ slug, config }) => ({
+        slug,
+        displayName: config.displayName,
+        language: config.language,
+        timezone: config.timezone,
+        refPrefix: config.refPrefix,
+      }));
+      return { content: [{ type: 'text', text: JSON.stringify(projects) }] };
+    },
+  );
+
+  server.registerTool(
+    'get_project',
+    {
+      title: 'Get project',
+      description:
+        "A project's page settings and a live check of its Facebook page: the page name Graph returns for its token, whether the token is valid, its expiry and scopes (never the token). Call it before the first job of the day; stop and tell the owner if the page name is wrong, tokenValid is false or facebook.error is set.",
+      inputSchema: { slug: z.string().min(1) },
+    },
+    async ({ slug }) => {
+      const project = await deps.projectsRepo.getBySlug(orgId, slug);
+      if (!project) {
+        return {
+          content: [{ type: 'text', text: `No project "${slug}" for this org` }],
+          isError: true,
+        };
+      }
+      const info = await projectInfo(project.config, deps.checkFacebookPage ?? cachedPageCheck);
+      return { content: [{ type: 'text', text: JSON.stringify(info) }] };
     },
   );
 
@@ -262,6 +319,63 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
   return server;
 }
 
+// A job that leaves `gates` out is marked during parsing, so create_job can
+// tell it from an explicit `gates: []` and give it the project's gates.
+const PROJECT_GATES = '__project_gates__';
+const CreateJobManifest = z.preprocess(
+  (raw) =>
+    raw && typeof raw === 'object' && !Array.isArray(raw) && !('gates' in raw)
+      ? { ...raw, gates: [PROJECT_GATES] }
+      : raw,
+  Manifest,
+);
+
+async function projectInfo(
+  config: ProjectT,
+  check: (pageRef: string) => Promise<FacebookPageCheck>,
+) {
+  const target = config.publishTargets.find((t) => t.platform === 'facebook');
+  let facebook: Record<string, unknown> | undefined;
+  if (target) {
+    const c = await check(target.credentialRef);
+    facebook = {
+      pageId: c.tokenPageId ?? c.configuredPageId,
+      pageNameFromGraph: c.pageName,
+      tokenValid: c.tokenValid && !c.error,
+      tokenExpiresAt: c.tokenExpiresAt,
+      dataAccessExpiresAt: c.dataAccessExpiresAt,
+      scopes: c.scopes,
+      ...(c.error ? { error: c.error } : {}),
+    };
+  }
+  return {
+    slug: config.slug,
+    displayName: config.displayName,
+    language: config.language,
+    timezone: config.timezone,
+    refPrefix: config.refPrefix,
+    facebook,
+    label: config.brand.label,
+    disclosure: config.brand.disclosure,
+    logo: config.brand.watermark,
+    defaults: { outputs: config.defaults.outputs, gates: config.gates },
+  };
+}
+
+// Graph is asked at most every 10 minutes per page.
+const PAGE_CHECK_TTL_MS = 10 * 60 * 1000;
+const pageChecks = new Map<string, { at: number; check: Promise<FacebookPageCheck> }>();
+function cachedPageCheck(pageRef: string): Promise<FacebookPageCheck> {
+  const hit = pageChecks.get(pageRef);
+  if (hit && Date.now() - hit.at < PAGE_CHECK_TTL_MS) return hit.check;
+  const check = checkFacebookPage(pageRef).catch((err: unknown) => {
+    pageChecks.delete(pageRef);
+    throw err;
+  });
+  pageChecks.set(pageRef, { at: Date.now(), check });
+  return check;
+}
+
 // The latest job_log line: StageRunner logs assets/tts/qa/publish, run-job
 // logs compile and render itself.
 async function currentStage(deps: AppDeps, orgId: string, jobId: string) {
@@ -280,4 +394,6 @@ clips-overlay (video clips): overlay_text (the on-screen fact) and end_card are 
 
 shorts-916 (stills with Ken Burns, titles and narration): each shorts916.scenes[].image is the id of a shot with source.url, or a key of shorts916.images (uploaded file names; not links). Example: {"version":"1","projectRef":"P1","template":"shorts-916","visual":{"mode":"shorts-916"},"outputs":["fb"],"publish":["facebook"],"shots":[{"id":"s1","source":{"url":"https://drive.google.com/file/d/<id1>/view?usp=sharing"}},{"id":"s2","source":{"url":"https://drive.google.com/file/d/<id2>/view?usp=sharing"}}],"shorts916":{"output":"fb","scenes":[{"image":"s1","title":"…","vo":"…","target_duration_sec":6},{"image":"s2","vo":"…","target_duration_sec":6}]},"captions":{"facebook":"…"}}
 
-Review and posting: a project's gates (e.g. final_review) stop the job at awaiting_review:<gate> once rendered. Check it with get_review_media, then approve_gate; its publishAt (e.g. "2026-12-08T18:00:00+01:00") schedules the post, and the job waits at awaiting_publish_time until then.`;
+Which page: call list_projects for the slugs and get_project to check a page before the day's first job. create_job refuses a job meant for another page: a projectRef with another project's prefix (FA_ on vivere-in-italia, VI_ on france-aujourdhui) or a caption in another project's language.
+
+Review and posting: leave gates out and the job gets the project's gates (e.g. final_review), which stop it at awaiting_review:<gate> once rendered. gates: [] is only accepted with publish: [] (a review-only job). Check it with get_review_media, then approve_gate; its publishAt (e.g. "2026-12-08T18:00:00+01:00") schedules the post, and the job waits at awaiting_publish_time until then.`;

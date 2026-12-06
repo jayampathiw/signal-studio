@@ -67,6 +67,15 @@ export const ProjectQa = z.object({
 export const Project = z.object({
   slug: z.string().min(1),
   orgId: z.string().min(1),
+  displayName: z.string().optional(),
+  // ISO 639-1 code of the page's captions, e.g. "fr"; create_job refuses a
+  // caption carrying another language's AI label (see project-guards.ts).
+  language: z.string().optional(),
+  // IANA zone the page's publish slots are given in, e.g. "Europe/Rome".
+  timezone: z.string().optional(),
+  // projectRef prefix of this project's jobs, e.g. "VI_"; a job whose
+  // projectRef starts with another project's prefix is refused.
+  refPrefix: z.string().optional(),
   brand: Brand.default({ fonts: [], colours: [], musicBeds: [] }),
   defaults: ProjectDefaults,
   gates: z.array(z.string()).default([]),
