@@ -188,3 +188,29 @@ test('publish stage: AI disclosure follows the manifest, and reel eligibility is
   assert.equal(calls[1].aiDisclosure, false);
   assert.equal(calls[1].reel, false);
 });
+
+test("publish stage: with no end card, the project's disclosure closes the caption; an end card's wins", async () => {
+  const captions: string[] = [];
+  const publish: PublishFn = async (args) => {
+    captions.push(args.caption);
+    return { postId: 'p1' };
+  };
+  const stage = () =>
+    createPublishStage({
+      publish,
+      publishTargets: { facebook: 'FR' },
+      renderedVideoUrls: { facebook: 'https://cdn/fb.mp4' },
+      disclosureText: 'Images générées par IA',
+    });
+
+  await stage().run({ job: job({ end_card: undefined }), cancelled: () => false });
+  await stage().run({ job: job(), cancelled: () => false });
+  await stage().run({
+    job: job({ end_card: undefined, disclosure: false }),
+    cancelled: () => false,
+  });
+
+  assert.match(captions[0]!, /#ocean\n\nImages générées par IA$/);
+  assert.match(captions[1]!, /\n\nAI-narrated\.$/);
+  assert.match(captions[2]!, /#ocean$/);
+});

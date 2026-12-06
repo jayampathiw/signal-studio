@@ -15,6 +15,9 @@ export const Brand = z.object({
   // Small text drawn top-left on every video of an ffmpeg template
   // (shorts-916), e.g. "AI visualisation".
   label: z.string().optional(),
+  // The AI-disclosure line for captions when a job has no end card (whose
+  // own disclosure wins), in the page's language, e.g. "Images générées par IA".
+  disclosure: z.string().optional(),
   musicBeds: z.array(z.string()).default([]),
 });
 
