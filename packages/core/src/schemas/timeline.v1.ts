@@ -275,6 +275,9 @@ export const Timeline = z.object({
   // own header comment. Mutually exclusive with `musicPlan` in practice
   // (different templates use different mixing paths in `render-ffmpeg`).
   soundDesign: SoundDesign.optional(),
+  // render-ffmpeg's last pass: brings the whole mix to this loudness (a
+  // finished reel's own audio arrives at whatever level it was made at).
+  loudnorm: z.object({ targetLufs: z.number(), maxTruePeakDb: z.number() }).optional(),
 });
 
 export type TimelineT = z.infer<typeof Timeline>;

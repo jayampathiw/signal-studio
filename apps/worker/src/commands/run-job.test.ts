@@ -2458,7 +2458,7 @@ test('the reel cover frame always shows the case-file title, before it fades', (
 // from a Drive link rendered, then QA reran the assets stage on the raw
 // manifest (no clip), failed it and retried for ~80 min. It also needed an
 // end card and a fake 0.1 s overlay just to compile.
-test('runJob: a finished reel from source.url renders once and stops at final review, with only the label and logo added', async () => {
+test('runJob: a finished reel from source.url renders once with ffmpeg and stops at final review, with only the label, logo and loudness added', async () => {
   const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
   try {
     const clipPath = path.join(workDir, 'reel.mp4');
@@ -2496,10 +2496,15 @@ test('runJob: a finished reel from source.url renders once and stops at final re
     } as never;
     const rendered: TimelineT[] = [];
     const render = deps.render;
-    deps.render = async (timeline, opts) => {
+    deps.render = async () => {
+      throw new Error('a finished reel should not go through Remotion');
+    };
+    deps.renderFfmpeg = async (timeline, opts) => {
       rendered.push(timeline);
       return render(timeline, opts);
     };
+    const measure = deps.measureVideo;
+    deps.measureVideo = async (p) => ({ ...(await measure(p)), fps: 25 });
 
     await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
 
@@ -2510,6 +2515,7 @@ test('runJob: a finished reel from source.url renders once and stops at final re
       'running',
       'awaiting_review:final_review',
     ]);
+    assert.deepEqual(rendered[0]!.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });
     assert.equal(deps.artifacts.filter((a) => a.kind === 'video').length, 1);
     assert.equal(deps.publishCalls.length, 0);
     const [timeline] = rendered;

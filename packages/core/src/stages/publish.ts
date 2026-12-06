@@ -47,6 +47,9 @@ export type PublishStageOptions = {
   scheduleAt?: string;
   // Defaults to the manifest's own `disclosure` (true unless turned off).
   aiDisclosure?: boolean;
+  // The caption's disclosure line when the manifest has no end card
+  // (project.brand.disclosure).
+  disclosureText?: string;
   // platform -> its video fits that platform's short-form format (Reels).
   reelVideos?: Record<string, boolean>;
 };
@@ -74,10 +77,12 @@ function hashtagLine(tags?: string[]): string {
 function buildCaption(
   platform: string,
   manifest: PublishManifest,
+  disclosureText?: string,
 ): { caption: string; title?: string; tags?: string[] } {
   const c = manifest.captions ?? {};
-  const disclosureLine =
-    manifest.disclosure && manifest.end_card?.disclosure ? manifest.end_card.disclosure : '';
+  const disclosureLine = manifest.disclosure
+    ? (manifest.end_card?.disclosure ?? disclosureText ?? '')
+    : '';
 
   if (platform === 'facebook') {
     const parts = [
@@ -142,7 +147,7 @@ export function createPublishStage(opts: PublishStageOptions): StageDefinition {
           );
         }
 
-        const { caption, title, tags } = buildCaption(platform, manifest);
+        const { caption, title, tags } = buildCaption(platform, manifest, opts.disclosureText);
         if (!caption) {
           throw new Error(
             `publish stage: empty caption for platform "${platform}" — check manifest.captions`,

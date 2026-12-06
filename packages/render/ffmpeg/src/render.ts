@@ -7,7 +7,9 @@
 // (`clips-overlay`, `compilation`) render via `render-remotion`, not this
 // engine — `resolveComposition`-style dispatch lives on the *template*
 // side (P2.1's render.ts), not here; this engine only ever receives
-// `stills-kenburns` timelines.
+// `stills-kenburns` timelines. Since then it also renders shorts-916, and
+// clips-overlay jobs that are only clips (a finished reel): a scene with a
+// video `source` is the clip itself, re-encoded to the frame.
 
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,7 +53,9 @@ const ffmpegEngine = {
     try {
       const scenePaths: string[] = [];
       for (const scene of timeline.scenes) {
-        if (scene.cuts?.length) {
+        if (scene.source?.type === 'video') {
+          scenePaths.push(await buildVideoScene(scene, workDir, format));
+        } else if (scene.cuts?.length) {
           const out = await buildStillsScene(
             scene.id,
             scene.cuts,
@@ -181,6 +185,28 @@ const ffmpegEngine = {
         finalPath = wmPath;
       }
 
+      if (timeline.loudnorm && (await hasAudio(finalPath))) {
+        const normPath = path.join(workDir, 'loudnorm.mp4');
+        const { targetLufs, maxTruePeakDb } = timeline.loudnorm;
+        await execFileAsync('ffmpeg', [
+          '-y',
+          '-i',
+          finalPath,
+          '-c:v',
+          'copy',
+          '-af',
+          `loudnorm=I=${targetLufs}:TP=${maxTruePeakDb}:LRA=11`,
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '48000',
+          normPath,
+        ]);
+        finalPath = normPath;
+      }
+
       const outputPath = path.join(opts.outputDir, `${timeline.contentId}.mp4`);
       await execFileAsync('ffmpeg', ['-y', '-i', finalPath, '-c', 'copy', outputPath]);
       return outputPath;
@@ -189,6 +215,71 @@ const ffmpegEngine = {
     }
   },
 };
+
+async function hasAudio(file: string): Promise<boolean> {
+  const { stdout } = await execFileAsync('ffprobe', [
+    '-v',
+    'error',
+    '-select_streams',
+    'a',
+    '-show_entries',
+    'stream=index',
+    '-of',
+    'csv=p=0',
+    file,
+  ]);
+  return stdout.trim().length > 0;
+}
+
+// A clip scene: `trimInSec` + `durationSecs` of the clip, fitted to the frame
+// (letterboxed, never cropped) at the engine's fps. Its own audio is kept
+// unless `sourceMuted`; a silent track is added otherwise, so scenes concat.
+async function buildVideoScene(
+  scene: TimelineT['scenes'][number],
+  workDir: string,
+  format: { width: number; height: number; fps: number },
+): Promise<string> {
+  const out = path.join(workDir, `${scene.id}.mp4`);
+  const { width: w, height: h, fps } = format;
+  const clip = scene.source!.localPath;
+  const keepAudio = !scene.sourceMuted && (await hasAudio(clip));
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-ss',
+    String(scene.trimInSec ?? 0),
+    '-t',
+    String(scene.durationSecs),
+    '-i',
+    clip,
+    '-f',
+    'lavfi',
+    '-t',
+    String(scene.durationSecs),
+    '-i',
+    'anullsrc=channel_layout=stereo:sample_rate=48000',
+    '-map',
+    '0:v',
+    '-map',
+    keepAudio ? '0:a:0' : '1:a',
+    '-vf',
+    `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'fast',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-ar',
+    '48000',
+    '-ac',
+    '2',
+    '-shortest',
+    out,
+  ]);
+  return out;
+}
 
 registerEngine(ffmpegEngine);
 export default ffmpegEngine;

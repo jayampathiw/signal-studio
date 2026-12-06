@@ -445,6 +445,24 @@ const clipsOverlayHandler: TemplateHandler = {
         watermarkText: ctx.project.brand?.label ?? job.manifest.watermark.text,
       });
     }
+    // Only clips (a finished reel from Grok or Flow): nothing for Remotion to
+    // draw, so ffmpeg fits them to the frame, adds the logo and label and
+    // sets the loudness, in about a minute instead of ~10 (a 35 s reel,
+    // 2026-12-05).
+    const onlyClips =
+      !job.manifest.end_card &&
+      !music &&
+      job.manifest.shots.every((s) => !s.overlay_text && !s.voiceover_text && s.speed === 1);
+    if (onlyClips) {
+      const loudnorm = {
+        targetLufs: ctx.project.qa.targetLufs,
+        maxTruePeakDb: ctx.project.qa.maxTruePeakDb,
+      };
+      for (const outputId of Object.keys(timelines)) {
+        timelines[outputId] = { ...timelines[outputId]!, loudnorm };
+      }
+      return { timelines, engine: 'ffmpeg' };
+    }
     return { timelines, engine: 'remotion' };
   },
 };
@@ -1227,6 +1245,7 @@ async function runPublishOnly(
             renderedVideoUrls,
             reelVideos,
             scheduleAt,
+            disclosureText: project.brand?.disclosure,
           }),
         );
         const stageJob: Job = {
@@ -1675,7 +1694,13 @@ async function runLoadedJob(
       );
 
       runner.register(
-        createPublishStage({ publish, publishTargets, renderedVideoUrls, reelVideos }),
+        createPublishStage({
+          publish,
+          publishTargets,
+          renderedVideoUrls,
+          reelVideos,
+          disclosureText: project.brand?.disclosure,
+        }),
       );
       const publishOutputs = await runner.run(stageJob);
       const posts = publishOutputs.get('publish:') as
