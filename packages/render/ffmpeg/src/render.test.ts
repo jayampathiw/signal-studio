@@ -111,6 +111,65 @@ test('render-ffmpeg: a clip scene is fitted to the frame and loudness-normalised
   }
 });
 
+async function truePeakDb(file: string): Promise<number> {
+  const { stderr } = await execFileAsync('ffmpeg', [
+    '-i',
+    file,
+    '-af',
+    'loudnorm=print_format=json',
+    '-f',
+    'null',
+    '-',
+  ]);
+  return Number(stderr.match(/"input_tp"\s*:\s*"(-?[\d.]+)"/)![1]);
+}
+
+// Sharp transients are what pushed real reels past -1 dBTP (-0.96, -0.88):
+// the final pass has to keep them under the ceiling after the AAC encode.
+test('render-ffmpeg: a peaky clip stays under the true-peak ceiling', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'render-ffmpeg-tp-'));
+  try {
+    const clip = path.join(dir, 'reel.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=1080x1920:rate=25:duration=8',
+      '-f',
+      'lavfi',
+      '-i',
+      "aevalsrc='0.9*sin(2*PI*60*t)*exp(-30*mod(t\\,0.5))+0.3*(random(0)-0.5)':s=48000:d=8",
+      '-shortest',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      clip,
+    ]);
+    const timeline = {
+      contentId: 'reel',
+      aspectRatio: '9:16',
+      template: 'clips-overlay',
+      scenes: [
+        {
+          id: 's1',
+          durationSecs: 8,
+          source: { localPath: clip, type: 'video' },
+          sourceMuted: false,
+        },
+      ],
+      loudnorm: { targetLufs: -14, maxTruePeakDb: -1 },
+    } as unknown as TimelineT;
+
+    const out = await ffmpegEngine.render(timeline, { outputDir: path.join(dir, 'out') });
+    const tp = await truePeakDb(out);
+    assert.ok(tp <= -1, `true peak ${tp} dBTP`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('render-ffmpeg: an aborted signal stops a clip render mid-way', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'render-ffmpeg-abort-'));
   try {

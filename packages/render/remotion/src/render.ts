@@ -120,7 +120,7 @@ async function normaliseLoudness(
       '-c:v',
       'copy',
       '-af',
-      `loudnorm=I=${target.targetLufs}:TP=${target.maxTruePeakDb}:LRA=11`,
+      finalLoudnessFilter(target.targetLufs, target.maxTruePeakDb),
       '-c:a',
       'aac',
       '-b:a',
@@ -132,6 +132,14 @@ async function normaliseLoudness(
     { signal },
   );
   renameSync(tmp, file);
+}
+
+// Kept in step with render-ffmpeg's finalLoudnessFilter: aim 1 dB under the
+// ceiling and limit there, since loudnorm plus the AAC encode overshoots it.
+function finalLoudnessFilter(targetLufs: number, maxTruePeakDb: number): string {
+  const aimDb = maxTruePeakDb - 1;
+  const limit = Math.pow(10, aimDb / 20).toFixed(5);
+  return `loudnorm=I=${targetLufs}:TP=${aimDb}:LRA=11,alimiter=limit=${limit}:level=false`;
 }
 
 const execFileAsync = promisify(execFile);

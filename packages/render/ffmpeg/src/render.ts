@@ -208,7 +208,7 @@ const ffmpegEngine = {
             '-c:v',
             'copy',
             '-af',
-            `loudnorm=I=${targetLufs}:TP=${maxTruePeakDb}:LRA=11`,
+            finalLoudnessFilter(targetLufs, maxTruePeakDb),
             '-c:a',
             'aac',
             '-b:a',
@@ -230,6 +230,16 @@ const ffmpegEngine = {
     }
   },
 };
+
+// Single-pass loudnorm can overshoot its own TP target, and the AAC encode
+// after it adds inter-sample peaks: real reels measured -0.96 and -0.88 dBTP
+// against a -1 ceiling and failed QA. Aiming 1 dB lower and catching what's
+// left with a limiter keeps the encoded file under the ceiling.
+function finalLoudnessFilter(targetLufs: number, maxTruePeakDb: number): string {
+  const aimDb = maxTruePeakDb - 1;
+  const limit = Math.pow(10, aimDb / 20).toFixed(5);
+  return `loudnorm=I=${targetLufs}:TP=${aimDb}:LRA=11,alimiter=limit=${limit}:level=false`;
+}
 
 async function hasAudio(file: string): Promise<boolean> {
   const { stdout } = await execFileAsync('ffprobe', [
