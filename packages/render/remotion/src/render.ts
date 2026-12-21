@@ -271,6 +271,7 @@ function timelineToProps(
   if (timeline.template === 'case-file') {
     return {
       caseMeta: timeline.caseMeta ?? null,
+      burnCaptions: timeline.burnCaptions !== false,
       watermarkUrl: toAssetRef(timeline.watermark?.path, assetRefs),
       scenes: timeline.scenes.map((scene) => ({
         id: scene.id,

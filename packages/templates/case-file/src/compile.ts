@@ -130,6 +130,9 @@ export type CaseFileCompileParams = {
   clipDurationSec?: (sceneId: string) => number | undefined;
   clipEndBehavior?: 'freeze' | 'error';
   onWarning?: (message: string) => void;
+  // Track F: false leaves spoken captions out of the picture (the words stay
+  // on the timeline for the .srt).
+  burnCaptions?: boolean;
 };
 
 export class CaseFileCompileError extends Error {}
@@ -303,6 +306,7 @@ export function compile(params: CaseFileCompileParams): TimelineT {
           opacity: params.watermarkOpacity ?? 0.9,
         }
       : undefined,
+    ...(params.burnCaptions === false ? { burnCaptions: false } : {}),
     ...(audioMix
       ? {
           muted: true,

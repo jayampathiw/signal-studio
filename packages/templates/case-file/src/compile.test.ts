@@ -361,3 +361,16 @@ test('a clip that covers its scene, or is short by under 0.5 s in error mode, is
   );
   assert.equal(nearly.scenes[0].sourceDurationSec, 2.2);
 });
+
+test('burnCaptions false leaves captions out of the picture but keeps the words for the .srt', () => {
+  const words = [{ text: 'Kick-off.', start: 0, end: 0.6 }];
+  const params = baseParams({
+    findNarrationPath: () => '/vo/scene-1.wav',
+    narrationDurationSec: () => 1,
+    transcribedWords: () => words,
+  });
+  assert.equal(compile(params).burnCaptions, undefined);
+  const off = compile({ ...params, burnCaptions: false });
+  assert.equal(off.burnCaptions, false);
+  assert.deepEqual(off.scenes[0].words, words);
+});

@@ -15,7 +15,14 @@ import { compile as compileShorts916 } from '@signal-studio/template-shorts-916/
 import { compile as compileStillsKenburns } from '@signal-studio/template-stills-kenburns/compile';
 import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
 
-import { coverTimeSec, fitsReel, JobCancelledError, runJob, type RunJobDeps } from './run-job.ts';
+import {
+  coverTimeSec,
+  fitsReel,
+  JobCancelledError,
+  runJob,
+  withYoutubeExtras,
+  type RunJobDeps,
+} from './run-job.ts';
 import { createLogger } from '../logger.ts';
 
 const execFileAsync = promisify(execFile);
@@ -683,6 +690,8 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
       ambience: { key: 'stadium_hum' },
     },
     outputs: ['yt'],
+    captions_burned: { yt: false },
+    captions_export_srt: true,
   });
   const rendered: TimelineT[] = [];
   const stored: string[] = [];
@@ -791,6 +800,13 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
     [['kit_ref_whistle.mp3', 3.5 + 1.5, -14]],
   );
   assert.ok(stored.includes('jobs/job-9/rendered/yt.master-audio.m4a'));
+  // Captions off the 16:9 picture, shipped as an .srt in the project's language.
+  assert.equal(timeline.burnCaptions, false);
+  assert.ok(stored.includes('jobs/job-9/rendered/yt.en.srt'));
+  assert.deepEqual(
+    records.filter((r) => r.kind === 'captions-srt').map((r) => r.meta),
+    [{ outputId: 'yt', language: 'en' }],
+  );
   assert.deepEqual(
     records.filter((r) => r.kind === 'audio-master').map((r) => r.meta),
     [{ outputId: 'yt' }],
@@ -2980,4 +2996,53 @@ test('runJob: a cancel that lands as the job finishes is not overwritten by revi
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test('withYoutubeExtras: long-form vs Short, the job settings, and the .srt only when asked', () => {
+  const row = (kind: string, url: string, metadata: Record<string, unknown>) =>
+    ({ kind, url, metadata, created_at: '2026-12-21T10:00:00Z' }) as never;
+  const base = {
+    platform: 'youtube',
+    pageRef: 'UFA',
+    video: 'v',
+    caption: 'c',
+    aiDisclosure: true,
+  };
+  const manifest = (youtube?: Record<string, unknown>) =>
+    Manifest.parse({
+      version: '1',
+      projectRef: 'UFA_ep1',
+      template: 'case-file',
+      visual: { mode: 'case-file' },
+      case_file: { caseId: 'ep1' },
+      shots: [{ id: 's1', voiceover_text: 'x' }],
+      outputs: ['yt'],
+      youtube,
+    });
+  const longForm = [
+    row('video', 'https://r2/yt.mp4', { outputId: 'yt', aspectRatio: '16:9', durationSec: 612 }),
+    row('captions-srt', 'https://r2/yt.en.srt', { outputId: 'yt', language: 'en' }),
+  ];
+
+  const full = withYoutubeExtras(
+    base,
+    manifest({ containsSyntheticMedia: false, uploadCaptionsSrt: true, categoryId: '17' }),
+    longForm,
+  );
+  assert.equal(full.aiDisclosure, false);
+  assert.deepEqual(full.youtube, {
+    shortForm: false,
+    hasPaidProductPlacement: false,
+    categoryId: '17',
+    captions: { url: 'https://r2/yt.en.srt', language: 'en' },
+  });
+
+  const short = withYoutubeExtras(base, manifest(), [
+    row('video', 'https://r2/yt.mp4', { outputId: 'yt', aspectRatio: '9:16', durationSec: 58 }),
+  ]);
+  assert.equal(short.aiDisclosure, true);
+  assert.equal(short.youtube?.shortForm, true);
+  assert.equal(short.youtube?.captions, undefined);
+  // An .srt exists but the job didn't ask to upload it.
+  assert.equal(withYoutubeExtras(base, manifest(), longForm).youtube?.captions, undefined);
 });
