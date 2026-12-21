@@ -329,6 +329,40 @@
                 },
                 "required": ["title", "subtitle"],
                 "additionalProperties": false
+              },
+              "aiLabel": {
+                "type": "string"
+              },
+              "scorebug": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "lowerThird": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "subtitle": {
+                    "type": "string"
+                  },
+                  "fromSec": {
+                    "type": "number"
+                  },
+                  "toSec": {
+                    "type": "number"
+                  }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+              },
+              "motion": {
+                "type": "string",
+                "enum": ["push", "pull", "micro_push", "smash", "none"]
+              },
+              "startSec": {
+                "type": "number",
+                "minimum": 0
               }
             },
             "required": ["id", "durationSecs"],
@@ -488,6 +522,101 @@
           },
           "required": ["layers"],
           "additionalProperties": false
+        },
+        "loudnorm": {
+          "type": "object",
+          "properties": {
+            "targetLufs": {
+              "type": "number"
+            },
+            "maxTruePeakDb": {
+              "type": "number"
+            }
+          },
+          "required": ["targetLufs", "maxTruePeakDb"],
+          "additionalProperties": false
+        },
+        "burnCaptions": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "audioMix": {
+          "type": "object",
+          "properties": {
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fromSec": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "toSec": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "gainDb": {
+                    "type": "number"
+                  }
+                },
+                "required": ["fromSec", "toSec", "path", "gainDb"],
+                "additionalProperties": false
+              },
+              "default": []
+            },
+            "ambience": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "gainDb": {
+                  "type": "number"
+                }
+              },
+              "required": ["path", "gainDb"],
+              "additionalProperties": false
+            },
+            "sfx": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "atSec": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "gainDb": {
+                    "type": "number"
+                  }
+                },
+                "required": ["path", "atSec", "gainDb"],
+                "additionalProperties": false
+              },
+              "default": []
+            }
+          },
+          "additionalProperties": false
+        },
+        "skin": {
+          "type": "string",
+          "enum": ["default", "football-archive"]
+        },
+        "wordmark": {
+          "type": "string"
+        },
+        "endScreenSecs": {
+          "type": "number",
+          "minimum": 0
         }
       },
       "required": ["contentId", "aspectRatio", "scenes"],

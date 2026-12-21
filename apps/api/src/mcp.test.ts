@@ -553,6 +553,45 @@ test('create_job dryRun checks the manifest and creates nothing', async () => {
   assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, PROJECT_ID), []);
 });
 
+test('create_job dryRun refuses a tactical pitch off the 105 x 68 pitch or out of time order', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const caseFile = (visual: Record<string, unknown>) => ({
+    ...validManifest(),
+    template: 'case-file',
+    visual: { mode: 'case-file' },
+    case_file: { caseId: 'ep0', skin: 'football-archive' },
+    shots: [{ id: 's1', voiceover_text: 'Kick-off.', visual }],
+  });
+  const teams = { home: { color: '#D52B1E' }, away: { color: '#002395' } };
+  const dry = (visual: Record<string, unknown>) =>
+    client.callTool({
+      name: 'create_job',
+      arguments: { projectSlug: 'test-project', manifest: caseFile(visual), dryRun: true },
+    });
+
+  const ok = await dry({ kind: 'tacticalPitch', teams, ball: { path: [[0, 50, 34]] } });
+  assert.equal(ok.isError, undefined, firstText(ok as never));
+
+  const offPitch = await dry({ kind: 'tacticalPitch', teams, ball: { path: [[0, 150, 34]] } });
+  assert.equal(offPitch.isError, true);
+  assert.match(firstText(offPitch as never), /shots.*visual.*ball.*path/);
+
+  const unsorted = await dry({
+    kind: 'tacticalPitch',
+    teams,
+    ball: {
+      path: [
+        [1, 50, 34],
+        [0.5, 60, 34],
+      ],
+    },
+  });
+  assert.equal(unsorted.isError, true);
+  assert.match(firstText(unsorted as never), /path times must go up/);
+  assert.deepEqual(await deps.jobsRepo.listByProject(ORG_ID, PROJECT_ID), []);
+});
+
 test('create_job refuses what the worker would fail on, before any job exists', async () => {
   const deps = fakeDeps();
   const client = await connectedClient(deps, ORG_ID);

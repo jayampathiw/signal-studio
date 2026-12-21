@@ -62,6 +62,13 @@ export const ProjectQa = z.object({
   // Longest stretch without narration before QA warns (dead air, P2.1);
   // the qa stage's own default (4 s) applies when unset.
   maxVoicelessSec: z.number().positive().optional(),
+  // Track F: how far integrated loudness may sit from `targetLufs` before QA
+  // fails the job. Unset keeps the wide warning-only check (8 LU, see qa.ts);
+  // a project mastering to a tight target (a documentary at -14) sets 1.
+  lufsTolerance: z.number().positive().optional(),
+  // Track F: a softer dead-air warning below `maxVoicelessSec`; with this set
+  // a stretch over `maxVoicelessSec` fails the job instead of warning.
+  voicelessWarnSec: z.number().positive().optional(),
 });
 
 export const Project = z.object({

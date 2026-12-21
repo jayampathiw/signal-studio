@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { Scorebug, TacticalPitchPayload } from './tactical.v1.ts';
+
 /**
  * The engine's job manifest — the generalized, template-agnostic version of
  * what the AssembleX pilot bridge's Pack schema (projects/assemblex-factory/
@@ -90,6 +92,46 @@ export const ShotSource = z
     path: ['highlight'],
   });
 
+// Track F (football documentaries, case-file only) — per-shot extras.
+// `narration` replaces Kokoro for the shot: the name of an uploaded audio
+// file (presign_upload / `ss upload`, like `image`/`clip`) or `{ url }` (an
+// http(s), Google Drive or Dropbox link), e.g. a Google AI Studio read.
+export const ShotNarration = z.union([
+  z
+    .string()
+    .min(1)
+    .refine((v) => !/^https?:\/\//i.test(v), 'a link goes in narration: { url }'),
+  z
+    .object({
+      url: z
+        .string()
+        .url()
+        .refine((u) => /^https?:\/\//i.test(u), 'narration.url must be http(s)'),
+    })
+    .strict(),
+]);
+
+// A one-shot sound from the audio kit, `atSec` seconds into the shot.
+export const ShotSfx = z
+  .object({
+    key: z.string().min(1),
+    atSec: z.number().min(0).default(0),
+    gainDb: z.number().max(6).optional(),
+  })
+  .strict();
+
+export const LowerThird = z
+  .object({
+    title: z.string().min(1).max(60),
+    subtitle: z.string().max(80).optional(),
+    fromSec: z.number().min(0).optional(),
+    toSec: z.number().positive().optional(),
+  })
+  .strict();
+
+// Ken Burns presets for a still, kept inside the longform playbook's limits.
+export const SHOT_MOTIONS = ['push', 'pull', 'micro_push', 'smash', 'none'] as const;
+
 export const Shot = z.object({
   id: z.string().min(1),
   // Exactly one visual source per shot: a video clip, a still image, or a
@@ -144,6 +186,14 @@ export const Shot = z.object({
   // compilation.episodes[].ref`) is the only thing that says which episode
   // a given shot belongs to.
   episodeRef: z.string().optional(),
+  // Track F additions (case-file only; refused on other templates).
+  narration: ShotNarration.optional(),
+  // A corner badge on this shot only: true shows "AI Illustration".
+  ai_label: z.union([z.boolean(), z.string().min(1).max(40)]).optional(),
+  sfx: z.array(ShotSfx).optional(),
+  scorebug: Scorebug.optional(),
+  lower_third: LowerThird.optional(),
+  motion: z.enum(SHOT_MOTIONS).optional(),
 });
 
 export const ManifestAudio = z.object({
@@ -170,8 +220,40 @@ export const ManifestAudio = z.object({
       // measurements.
       bed_lufs: z.number().max(-6).default(-24),
       duck: z.boolean().default(true),
+      // Track F (case-file): chapter music, one bed per run of shots, with
+      // 2 s crossfades between them. Each picks by `mood` (music library),
+      // `kit` (an audio-kit bed key) or `file` (library id or URL).
+      segments: z
+        .array(
+          z
+            .object({
+              fromShotId: z.string().min(1),
+              toShotId: z.string().min(1),
+              mood: z.string().optional(),
+              kit: z.string().optional(),
+              file: z.string().optional(),
+              gain_db: z.number().optional(),
+            })
+            .strict()
+            .refine((s) => [s.mood, s.kit, s.file].filter(Boolean).length === 1, {
+              message: 'a music segment takes exactly one of mood, kit or file',
+            }),
+        )
+        .min(1)
+        .optional(),
     })
     .default({ mode: 'auto', gain_db: -18, bed_lufs: -24, duck: true }),
+  // Track F (case-file): a looped bed under the whole episode, e.g. the
+  // audio kit's `stadium_hum`. Off unless set.
+  ambience: z
+    .object({ key: z.string().min(1), gain_db: z.number().max(0).default(-36) })
+    .strict()
+    .optional(),
+  // Track F: keep the scene lengths of the first render (the picture lock
+  // dubs are cut to), even if narration is replaced later.
+  lock_scene_durations: z.boolean().optional(),
+  // Track F: trim dead air at the start and end of supplied narration files.
+  trim_silence: z.boolean().optional(),
 });
 
 export const EndCard = z.object({
@@ -258,7 +340,27 @@ export const CaseFileConfig = z.object({
   // P.13: push the camera in to each highlight on document scenes without a
   // hand-set zoom, so the page is readable in 9:16. `false` shows pages whole.
   autoZoom: z.boolean().default(true),
+  // Track F: the look. `football-archive` is the documentary skin (palette,
+  // end screen); unset keeps the default case-file look.
+  skin: z.enum(['default', 'football-archive']).optional(),
+  // Track F: the last N seconds keep clean zones for YouTube's end-screen
+  // elements (football-archive skin only).
+  endScreenSecs: z.number().min(15).max(20).optional(),
+  // Track F: a clip shorter than its narrated scene holds its last frame
+  // (`freeze`) or fails the job (`error`).
+  clipEndBehavior: z.enum(['freeze', 'error']).optional(),
 });
+
+// Track F: YouTube upload settings. `containsSyntheticMedia` falls back to
+// `disclosure`; paid placement is always sent (false unless set).
+export const YoutubeSettings = z
+  .object({
+    containsSyntheticMedia: z.boolean().optional(),
+    hasPaidProductPlacement: z.boolean().optional(),
+    uploadCaptionsSrt: z.boolean().optional(),
+    categoryId: z.string().regex(/^\d+$/).optional(),
+  })
+  .strict();
 
 // P3.7 addition — `stills-kenburns`'s own top-level config. Its real input
 // format is a whole `shotlist-v2.md` text blob (scene/cut/motion/overlay
@@ -457,6 +559,12 @@ export const Manifest = z
     shorts916: Shorts916Config.optional(),
     compilation: CompilationConfig.optional(),
     carousel: CarouselJobConfig.optional(),
+    // Track F: burn spoken captions into the video, per output id (default
+    // true). A 16:9 documentary sets { yt: false } and ships an .srt instead.
+    captions_burned: z.record(z.string(), z.boolean()).optional(),
+    // Track F: write a timed .srt of the narration next to each output.
+    captions_export_srt: z.boolean().optional(),
+    youtube: YoutubeSettings.optional(),
   })
   .superRefine((manifest, ctx) => {
     if (manifest.template !== manifest.visual.mode) {
@@ -601,6 +709,8 @@ export const Manifest = z
       });
     }
 
+    checkTrackF(manifest, ctx);
+
     // A scene's image names a key of shorts916.images (an uploaded file) or a
     // shot whose image comes from source.url (run-job adds it under the
     // shot's id). These used to fail only at render (jobs 18dae6fe, 547f27ef).
@@ -645,6 +755,78 @@ export const Manifest = z
       });
     }
   });
+
+type ManifestShape = {
+  visual: { mode: string };
+  shots: Array<z.infer<typeof Shot>>;
+  audio: z.infer<typeof ManifestAudio>;
+  outputs: string[];
+  case_file?: z.infer<typeof CaseFileConfig>;
+  captions_burned?: Record<string, boolean>;
+};
+
+// Track F rules: the football documentary fields are case-file only, a
+// `tacticalPitch` visual is checked strictly here (not mid-render), music
+// segments name real shots in order, and case-file needs its config block.
+function checkTrackF(manifest: ManifestShape, ctx: z.RefinementCtx) {
+  const caseFile = manifest.visual.mode === 'case-file';
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+
+  if (caseFile && !manifest.case_file) {
+    issue(['case_file'], 'manifest.case_file is required when visual.mode is "case-file"');
+  }
+  if (!caseFile) {
+    if (manifest.audio.music.segments) {
+      issue(['audio', 'music', 'segments'], 'music segments are a case-file feature');
+    }
+    if (manifest.audio.ambience) issue(['audio', 'ambience'], 'ambience is a case-file feature');
+    manifest.shots.forEach((shot, i) => {
+      for (const field of ['narration', 'sfx', 'scorebug', 'lower_third', 'ai_label'] as const) {
+        if (shot[field] !== undefined) {
+          issue(['shots', i, field], `${field} is a case-file feature`);
+        }
+      }
+    });
+  }
+  for (const id of Object.keys(manifest.captions_burned ?? {})) {
+    if (!manifest.outputs.includes(id)) {
+      issue(
+        ['captions_burned', id],
+        `captions_burned names output "${id}", which isn't in outputs`,
+      );
+    }
+  }
+
+  const index = new Map(manifest.shots.map((s, i) => [s.id, i]));
+  let lastEnd = -1;
+  manifest.audio.music.segments?.forEach((seg, i) => {
+    const from = index.get(seg.fromShotId);
+    const to = index.get(seg.toShotId);
+    if (from === undefined)
+      issue(['audio', 'music', 'segments', i, 'fromShotId'], `no shot "${seg.fromShotId}"`);
+    if (to === undefined)
+      issue(['audio', 'music', 'segments', i, 'toShotId'], `no shot "${seg.toShotId}"`);
+    if (from === undefined || to === undefined) return;
+    if (to < from) {
+      issue(
+        ['audio', 'music', 'segments', i],
+        `"${seg.toShotId}" comes before "${seg.fromShotId}"`,
+      );
+    } else if (from <= lastEnd) {
+      issue(['audio', 'music', 'segments', i], 'music segments overlap or are out of shot order');
+    }
+    lastEnd = Math.max(lastEnd, to);
+  });
+
+  manifest.shots.forEach((shot, i) => {
+    if (shot.visual?.kind !== 'tacticalPitch') return;
+    const parsed = TacticalPitchPayload.safeParse(shot.visual);
+    if (!parsed.success) {
+      for (const e of parsed.error.issues) issue(['shots', i, 'visual', ...e.path], e.message);
+    }
+  });
+}
 
 export type ShotT = z.infer<typeof Shot>;
 export type ShotHighlightT = z.infer<typeof ShotHighlight>;
