@@ -3,6 +3,7 @@ import { parseFlags, requireFlag } from './args.ts';
 import { deskSyncCommand } from './commands/desk-sync.ts';
 import { digestCommand } from './commands/digest.ts';
 import { markFailedCommand } from './commands/mark-failed.ts';
+import { testAlertCommand } from './commands/test-alert.ts';
 import { musicListCommand, musicSyncCommand } from './commands/music.ts';
 import { runJob } from './commands/run-job.ts';
 import { runLocal } from './commands/run-local.ts';
@@ -14,6 +15,7 @@ import {
   realDeskSyncDeps,
   realDigestDeps,
   realMarkFailedDeps,
+  realTestAlertDeps,
   realMusicDeps,
   realRunJobDeps,
   realRunLocalDeps,
@@ -132,6 +134,11 @@ async function main(): Promise<number> {
       return result.failed.length > 0 ? 1 : 0;
     }
 
+    case 'test-alert': {
+      const result = await testAlertCommand(realTestAlertDeps(), logger);
+      return result.missing.length + result.failed.length > 0 ? 1 : 0;
+    }
+
     case 'mark-failed': {
       await markFailedCommand(
         {
@@ -186,6 +193,7 @@ async function main(): Promise<number> {
           'worker',
           'digest',
           'desk-sync [--days 8]',
+          'test-alert',
           'mark-failed',
           'music sync|list',
         ],

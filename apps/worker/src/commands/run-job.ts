@@ -31,6 +31,7 @@ import {
   postRenderGates,
   recordFailedStage,
   toFailedPayload,
+  type FailedPayload,
   type JobStatus,
 } from '@signal-studio/core/state';
 import type {
@@ -258,6 +259,9 @@ export type RunJobDeps = {
   // News desk: links a delivered job's post on its shortlist row. Only set
   // when DESK_DATABASE_URL is.
   confirmDeskPost?: ConfirmDeskPost;
+  // Telegram alert for a failed job (news step 1.5). Only set when
+  // TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are.
+  alertJobFailed?: (job: JobRow, failure: FailedPayload) => Promise<void>;
 };
 
 // Minimal legal path from wherever a job currently sits to `running`, per
@@ -1463,6 +1467,14 @@ async function failJob(
     logger.error('could not record job failure', {
       jobId: job.id,
       error: recordErr instanceof Error ? recordErr.message : String(recordErr),
+    });
+  }
+  try {
+    await deps.alertJobFailed?.(job, failure);
+  } catch (alertErr) {
+    logger.error('job failure alert not sent', {
+      jobId: job.id,
+      error: alertErr instanceof Error ? alertErr.message : String(alertErr),
     });
   }
 }

@@ -2202,6 +2202,33 @@ test('runJob: a missing upload fails at the assets step, not retryable', async (
   );
 });
 
+test('runJob: a failed job sends one alert; a failing alert never hides the job error', async () => {
+  const deps = fakeDeps('/unused.mp4');
+  deps.fetchFn = (async () =>
+    new Response('not found', { status: 404 })) as unknown as typeof fetch;
+  const alerts: Array<{ jobId: string; stage: string; retryable: boolean }> = [];
+  deps.alertJobFailed = async (job, failure) => {
+    alerts.push({ jobId: job.id, stage: failure.stage, retryable: failure.retryable });
+  };
+
+  await assert.rejects(
+    () => runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' })),
+    /raw asset not found/,
+  );
+  assert.deepEqual(alerts, [{ jobId: 'job-1', stage: 'assets', retryable: false }]);
+
+  const again = fakeDeps('/unused.mp4');
+  again.fetchFn = deps.fetchFn;
+  again.alertJobFailed = async () => {
+    throw new Error('telegram down');
+  };
+  await assert.rejects(
+    () => runJob({ jobId: 'job-1' }, again, createLogger({ level: 'error' })),
+    /raw asset not found/,
+  );
+  assert.equal(again.statusUpdates.at(-1), 'failed');
+});
+
 test('runJob: clips-overlay mixes in a library music bed picked by mood, and records it', async () => {
   const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
   try {

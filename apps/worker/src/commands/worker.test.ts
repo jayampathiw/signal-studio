@@ -7,6 +7,7 @@ import { JobCancelledError } from './run-job.ts';
 import {
   handleJob,
   deskSyncOnce,
+  hourlyOnce,
   pingHealthcheckOnce,
   reapOnce,
   releaseDueOnce,
@@ -228,6 +229,31 @@ test('deskSyncOnce: runs the sync with the logger; a failed tick is caught', asy
     deskSyncOnce(async () => {
       throw new Error('desk unreachable');
     }, logger),
+  );
+});
+
+test('hourlyOnce: checks page tokens only on the 06:00 UTC tick', async () => {
+  const logger = createLogger({ level: 'error' });
+  let checks = 0;
+  const deps = {
+    checkPageTokens: async () => {
+      checks += 1;
+    },
+  };
+  await hourlyOnce(deps, new Date('2026-12-21T05:59:00Z'), logger);
+  await hourlyOnce(deps, new Date('2026-12-21T06:12:00Z'), logger);
+  await hourlyOnce(deps, new Date('2026-12-21T07:12:00Z'), logger);
+  assert.equal(checks, 1);
+  await assert.doesNotReject(() =>
+    hourlyOnce(
+      {
+        checkPageTokens: async () => {
+          throw new Error('graph down');
+        },
+      },
+      new Date('2026-12-21T06:00:00Z'),
+      logger,
+    ),
   );
 });
 

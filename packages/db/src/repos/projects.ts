@@ -64,6 +64,14 @@ export class ProjectsRepo {
     return data as ProjectRow[];
   }
 
+  // Every project in every org, for the worker's daily page token check
+  // (it runs with the service-role client, outside any one org).
+  async listAll(): Promise<ProjectRow[]> {
+    const { data, error } = await this.client.from('projects').select().order('slug');
+    if (error) throw new Error(`ProjectsRepo.listAll: ${error.message}`);
+    return data as ProjectRow[];
+  }
+
   // P5.2 addition — the brand-kit editor's save action. `config` is the
   // caller's already-`Project.parse()`-validated replacement, not a patch —
   // partial jsonb merges invite a client silently dropping fields it
