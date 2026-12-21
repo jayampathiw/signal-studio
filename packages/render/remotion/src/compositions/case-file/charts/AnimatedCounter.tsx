@@ -14,6 +14,8 @@ export type CounterVisual = {
   prefix?: string;
   suffix?: string;
   label?: string;
+  // Track F: false prints a year as 1998, not 1,998.
+  grouping?: boolean;
 };
 
 // Big animated number count-up — the opening hook of the data-viz format, where the
@@ -44,7 +46,7 @@ export const AnimatedCounter: React.FC<{
   // Auto-shrink for longer strings ("$893M" vs "95%") so nothing overflows a
   // 1080px-wide vertical frame — authored per-case scale tuning shouldn't be needed
   // for the common case of a longer number/prefix/suffix combination.
-  const shown = formatCount(displayed);
+  const shown = formatCount(displayed, visual.grouping !== false);
   const charLen = `${visual.prefix ?? ''}${shown}${visual.suffix ?? ''}`.length;
   const autoScale = Math.min(1, 3.2 / charLen);
   const finalScale = scale * autoScale;
