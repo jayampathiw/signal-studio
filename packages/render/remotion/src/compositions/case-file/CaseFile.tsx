@@ -1,3 +1,5 @@
+import type { MotionKind } from '@signal-studio/core/motion';
+import type { ScorebugT, TacticalPitchPayloadT } from '@signal-studio/core/schemas';
 import type { CaptionWord, HighlightBox, ZoomRegion } from '@signal-studio/types/timeline';
 import { AbsoluteFill, Audio, Img, Sequence, useVideoConfig } from 'remotion';
 
@@ -5,6 +7,7 @@ import { CaptionLayer } from './CaptionLayer';
 import { StockVideo } from './StockVideo';
 import { TitleOverlay } from './TitleOverlay';
 import { resolveAsset } from '../resolve-asset';
+import { AiBadge } from './AiBadge';
 import { AnimatedCounter, type CounterVisual } from './charts/AnimatedCounter';
 import { BarChart, type BarChartVisual } from './charts/BarChart';
 import { MechanismScene, type MechanismVisual } from './charts/MechanismScene';
@@ -15,14 +18,11 @@ import { WaveformOverlay } from './charts/WaveformOverlay';
 import { DocumentHighlight } from './DocumentHighlight';
 import { EndScreen, SkinOutro } from './EndScreen';
 import { IntroOutroCard } from './IntroOutroCard';
-import { AiBadge } from './AiBadge';
 import { getPalette, PALETTE, type Skin } from './palette';
 import { PaletteContext } from './palette-context';
 import { LowerThird } from '../tactical/LowerThird';
 import { Scorebug } from '../tactical/Scorebug';
 import { TacticalPitch } from '../tactical/TacticalPitch';
-import type { MotionKind } from '@signal-studio/core/motion';
-import type { ScorebugT, TacticalPitchPayloadT } from '@signal-studio/core/schemas';
 
 export const OUTRO_FRAMES = 75; // 2.5s @ 30fps
 const FULL_PAGE: ZoomRegion = { x: 0, y: 0, width: 1, height: 1 };

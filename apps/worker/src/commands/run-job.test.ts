@@ -676,6 +676,7 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
         id: 'b',
         voiceover_text: 'Then the whistle.',
         sfx: [{ key: 'ref_whistle', atSec: 1.5 }],
+        ai_label: true,
       },
       { id: 'c', voiceover_text: 'And the silence after.', narration: 'c-ai-studio.wav' },
     ],
@@ -832,6 +833,11 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
   const timeline = rendered[0];
   assert.equal(timeline.muted, true);
   assert.deepEqual(timeline.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });
+  // The football skin on 16:9: the default 18 s end screen; ai_label: true
+  // becomes the standard badge text.
+  assert.equal(timeline.skin, 'football-archive');
+  assert.equal(timeline.endScreenSecs, 18);
+  assert.equal(timeline.scenes[1].aiLabel, 'AI Illustration');
   const [first, second] = timeline.audioMix!.segments;
   // The kit bed is levelled to bed_lufs (-24) from its measured -16; the
   // URL bed keeps its own gain.

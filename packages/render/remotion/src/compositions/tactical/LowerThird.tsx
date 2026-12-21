@@ -1,7 +1,7 @@
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 
-import { usePalette } from '../case-file/palette-context';
 import { BROADCAST_FONT } from './fonts';
+import { usePalette } from '../case-file/palette-context';
 
 const SLIDE_SEC = 0.4;
 

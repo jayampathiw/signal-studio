@@ -1,3 +1,4 @@
+import { motionScale, type MotionKind } from '@signal-studio/core/motion';
 import type { HighlightBox, ZoomRegion } from '@signal-studio/types/timeline';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -9,8 +10,6 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-
-import { motionScale, type MotionKind } from '@signal-studio/core/motion';
 
 import { planAutoZoom, regionAt } from './auto-zoom';
 import { usePalette } from './palette-context';

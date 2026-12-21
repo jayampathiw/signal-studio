@@ -392,3 +392,41 @@ test('a locked scene keeps its master length, and says when new narration overru
   assert.equal(timeline.scenes[1].startSec, 1.5);
   assert.match(warnings[0], /shot "a": narration \(2\.01s\) runs past its locked 1\.50s/);
 });
+
+test('Track F overlays, Ken Burns and skin reach the timeline; absent ones add nothing', () => {
+  const timeline = compile(
+    baseParams({
+      scenes: [
+        {
+          id: 'a',
+          imagePath: '/img/still.png',
+          aiLabel: 'AI Illustration',
+          scorebug: { home: 'PAR', away: 'FRA', score: '0-0' },
+          lowerThird: { title: 'Chilavert' },
+          motion: 'push',
+        },
+        { id: 'b', imagePath: '/img/doc.png' },
+      ],
+      skin: 'football-archive',
+      wordmark: 'Underdog Football Archive',
+      endScreenSecs: 18,
+    }),
+  );
+  const [a, b] = timeline.scenes;
+  assert.equal(a.aiLabel, 'AI Illustration');
+  assert.deepEqual(a.scorebug, { home: 'PAR', away: 'FRA', score: '0-0' });
+  assert.deepEqual(a.lowerThird, { title: 'Chilavert' });
+  assert.equal(a.motion, 'push');
+  assert.deepEqual(
+    ['aiLabel', 'scorebug', 'lowerThird', 'motion'].filter((k) => k in b),
+    [],
+  );
+  assert.equal(timeline.skin, 'football-archive');
+  assert.equal(timeline.wordmark, 'Underdog Football Archive');
+  assert.equal(timeline.endScreenSecs, 18);
+  const plain = compile(baseParams());
+  assert.deepEqual(
+    ['skin', 'wordmark', 'endScreenSecs'].filter((k) => k in plain),
+    [],
+  );
+});

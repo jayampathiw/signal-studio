@@ -1,8 +1,8 @@
 import type { ScorebugT } from '@signal-studio/core/schemas';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 
-import { usePalette } from '../case-file/palette-context';
 import { BROADCAST_FONT } from './fonts';
+import { usePalette } from '../case-file/palette-context';
 
 // A broadcast-style score pill, e.g. "PAR 0–0 FRA · 70'". Pinned to the
 // frame's top-left corner, never inside a zooming layer, so a Ken Burns
