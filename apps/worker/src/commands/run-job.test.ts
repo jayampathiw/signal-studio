@@ -1971,6 +1971,58 @@ test('runJob publish mode: posts the latest rendered video without re-rendering,
   assert.deepEqual(recorded, [{ stage: 'publish', kind: 'post', url: 'https://facebook.com/p1' }]);
 });
 
+// News pipeline step 1.2: the recorded post goes onto the desk shortlist row.
+function deskDeps() {
+  const rows = [
+    {
+      stage_name: 'render',
+      kind: 'video',
+      url: 'https://r2.test/fb.mp4',
+      metadata: { outputId: 'fb' } as Record<string, unknown>,
+      created_at: '2026-12-09T06:00:00Z',
+    },
+  ];
+  const { deps } = publishOnlyDeps(rows);
+  deps.createArtifactsRepo = () =>
+    ({
+      async listForJob() {
+        return rows;
+      },
+      async record(_jobId: string, stage_name: string, kind: string, url: string, metadata = {}) {
+        rows.push({ stage_name, kind, url, metadata, created_at: '2026-12-09T07:01:30Z' });
+      },
+    }) as never;
+  return deps;
+}
+
+test('runJob publish mode: links the delivered post on the desk shortlist row', async () => {
+  const deps = deskDeps();
+  const synced: Array<{ jobId: string; postUrl: string; publishedAt: string }> = [];
+  deps.confirmDeskPost = async (jobId, post) => {
+    assert.equal(deps.statusUpdates.at(-1), 'delivered');
+    synced.push({ jobId, ...post });
+    return 'updated';
+  };
+
+  await runJob({ jobId: 'job-1', mode: 'publish' }, deps, createLogger({ level: 'error' }));
+
+  assert.deepEqual(synced, [
+    { jobId: 'job-1', postUrl: 'https://facebook.com/p1', publishedAt: '2026-12-09T07:01:30Z' },
+  ]);
+});
+
+test('runJob publish mode: a desk sync failure leaves the job delivered', async () => {
+  const deps = deskDeps();
+  deps.confirmDeskPost = async () => {
+    throw new Error('desk unreachable');
+  };
+
+  await runJob({ jobId: 'job-1', mode: 'publish' }, deps, createLogger({ level: 'error' }));
+
+  assert.equal(deps.statusUpdates.at(-1), 'delivered');
+  assert.ok(!deps.statusUpdates.includes('failed'));
+});
+
 test('runJob publish mode: never re-posts a platform that already has a publish artifact', async () => {
   const { deps } = publishOnlyDeps([
     {

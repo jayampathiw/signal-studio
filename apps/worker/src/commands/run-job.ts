@@ -76,6 +76,7 @@ import {
   stillsCaptionChunks,
   type CaptionChunkT,
 } from '../caption-words.ts';
+import { syncDeskPost, type ConfirmDeskPost } from '../desk.ts';
 import type { Logger } from '../logger.ts';
 import { resolveMusicBed } from '../music.ts';
 import { resolveShotSources } from '../sources.ts';
@@ -254,6 +255,9 @@ export type RunJobDeps = {
   wordTimings?: CaptionsProvider['wordTimings'];
   // Clock for scheduled posting; tests pin it.
   now?: () => number;
+  // News desk: links a delivered job's post on its shortlist row. Only set
+  // when DESK_DATABASE_URL is.
+  confirmDeskPost?: ConfirmDeskPost;
 };
 
 // Minimal legal path from wherever a job currently sits to `running`, per
@@ -1161,6 +1165,7 @@ async function runCarouselJob(
     } else {
       await leaveRunning(deps.jobsRepo, job.id, 'delivered');
       logger.info('job running -> delivered');
+      await syncDeskPost(job.id, artifactsRepo, deps.confirmDeskPost, logger);
     }
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
@@ -1335,6 +1340,7 @@ async function runPublishOnly(
 
     await leaveRunning(deps.jobsRepo, job.id, 'delivered');
     logger.info('job running -> delivered (publish-only)');
+    await syncDeskPost(job.id, artifactsRepo, deps.confirmDeskPost, logger);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -1798,6 +1804,7 @@ async function runLoadedJob(
     } else {
       await leaveRunning(deps.jobsRepo, job.id, 'delivered');
       logger.info('job running -> delivered');
+      await syncDeskPost(job.id, artifactsRepo, deps.confirmDeskPost, logger);
     }
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
