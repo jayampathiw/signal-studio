@@ -1,6 +1,14 @@
-import { readFile } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import type { StorageProvider, StorageResultT } from './contracts.ts';
@@ -29,14 +37,19 @@ export function createR2StorageProvider(cfg: R2Config): StorageProvider {
 
   return {
     async put({ localPath, key }): Promise<StorageResultT> {
-      await client.send(
-        new PutObjectCommand({
-          Bucket: cfg.bucket,
-          Key: key,
-          Body: await readFile(localPath),
-          ContentType: contentTypeFor(key),
-        }),
-      );
+      const { size } = await stat(localPath);
+      if (size > MULTIPART_THRESHOLD_BYTES) {
+        await putMultipart(client, cfg.bucket, key, localPath, size);
+      } else {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: cfg.bucket,
+            Key: key,
+            Body: await readFile(localPath),
+            ContentType: contentTypeFor(key),
+          }),
+        );
+      }
       return { url: `${cfg.publicBaseUrl}/${key}` };
     },
     async signedUrl(key: string): Promise<string> {
@@ -50,6 +63,67 @@ export function createR2StorageProvider(cfg: R2Config): StorageProvider {
       });
     },
   };
+}
+
+// Track F: a long documentary's MP4 runs to hundreds of MB; reading it into
+// memory whole for one PUT is what a 4 GB host can't afford. Above this size
+// the file goes up in parts, one part in memory at a time.
+export const MULTIPART_THRESHOLD_BYTES = 64 * 1024 * 1024;
+export const MULTIPART_PART_BYTES = 16 * 1024 * 1024;
+
+type S3Sender = Pick<S3Client, 'send'>;
+
+export async function putMultipart(
+  client: S3Sender,
+  bucket: string,
+  key: string,
+  localPath: string,
+  size: number,
+  partBytes = MULTIPART_PART_BYTES,
+): Promise<void> {
+  const created = (await client.send(
+    new CreateMultipartUploadCommand({
+      Bucket: bucket,
+      Key: key,
+      ContentType: contentTypeFor(key),
+    }),
+  )) as { UploadId?: string };
+  const uploadId = created.UploadId;
+  if (!uploadId) throw new Error(`R2 multipart upload of ${key}: no upload id`);
+  const file = await open(localPath, 'r');
+  try {
+    const parts: Array<{ ETag?: string; PartNumber: number }> = [];
+    for (let offset = 0, n = 1; offset < size; offset += partBytes, n++) {
+      const length = Math.min(partBytes, size - offset);
+      const buffer = Buffer.alloc(length);
+      await file.read(buffer, 0, length, offset);
+      const res = (await client.send(
+        new UploadPartCommand({
+          Bucket: bucket,
+          Key: key,
+          UploadId: uploadId,
+          PartNumber: n,
+          Body: buffer,
+        }),
+      )) as { ETag?: string };
+      parts.push({ ETag: res.ETag, PartNumber: n });
+    }
+    await client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: { Parts: parts },
+      }),
+    );
+  } catch (err) {
+    await client
+      .send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }))
+      .catch(() => undefined);
+    throw err;
+  } finally {
+    await file.close();
+  }
 }
 
 export function readR2ConfigFromEnv(bucketEnvVar = 'R2_BUCKET_RENDERED'): R2Config {

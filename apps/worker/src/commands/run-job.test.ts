@@ -678,7 +678,16 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
         sfx: [{ key: 'ref_whistle', atSec: 1.5 }],
         ai_label: true,
       },
-      { id: 'c', voiceover_text: 'And the silence after.', narration: 'c-ai-studio.wav' },
+      {
+        id: 'c',
+        voiceover_text: 'And the silence after.',
+        narration: 'c-ai-studio.wav',
+        visual: {
+          kind: 'tacticalPitch',
+          teams: { home: { color: '#D52B1E' }, away: { color: '#002395' } },
+          arrows: [{ from: [50, 30], to: [80, 34] }],
+        },
+      },
     ],
     audio: {
       voice: 'bm_george',
@@ -838,6 +847,20 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
   assert.equal(timeline.skin, 'football-archive');
   assert.equal(timeline.endScreenSecs, 18);
   assert.equal(timeline.scenes[1].aiLabel, 'AI Illustration');
+  // The tactical diagram reaches the renderer with its defaults filled in
+  // (a missing arrow drawSec once made the animation NaN).
+  const pitch = timeline.scenes[2].visual as {
+    arrows: Array<Record<string, unknown>>;
+    players: unknown[];
+  };
+  assert.deepEqual(pitch.arrows[0], {
+    from: [50, 30],
+    to: [80, 34],
+    at: 0,
+    drawSec: 0.6,
+    style: 'pass',
+  });
+  assert.deepEqual(pitch.players, []);
   const [first, second] = timeline.audioMix!.segments;
   // The kit bed is levelled to bed_lufs (-24) from its measured -16; the
   // URL bed keeps its own gain.

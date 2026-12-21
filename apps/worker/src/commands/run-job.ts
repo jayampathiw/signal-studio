@@ -10,6 +10,7 @@ import { StageRunner, type Job, type JobStageStore } from '@signal-studio/core/r
 import {
   musicTrackKey,
   OUTPUT_PLATFORMS,
+  TacticalPitchPayload,
   type CarouselOutputT,
   type ManifestT,
   type TimelineT,
@@ -853,7 +854,12 @@ const caseFileHandler: TemplateHandler = {
       highlights: shot.highlights,
       zoomFrom: shot.zoomFrom,
       zoomTo: shot.zoomTo,
-      visual: shot.visual,
+      // A tactical diagram goes to the renderer parsed, with its defaults
+      // (the manifest only checks it and keeps what was sent).
+      visual:
+        shot.visual?.kind === 'tacticalPitch'
+          ? (TacticalPitchPayload.parse(shot.visual) as Record<string, unknown>)
+          : shot.visual,
       waveformOverlay: shot.waveformOverlay,
       overlayText: shot.overlay_text,
       openingQuote: firstQuote(shot),

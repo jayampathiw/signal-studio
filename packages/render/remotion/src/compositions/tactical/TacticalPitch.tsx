@@ -38,19 +38,20 @@ export const TacticalPitch: React.FC<{ payload: TacticalPitchPayloadT }> = ({ pa
               y={y}
               width={Math.abs(corners[1][0] - corners[0][0])}
               height={Math.abs(corners[1][1] - corners[0][1])}
-              fill={z.color}
+              fill={z.color ?? 'rgba(245,158,11,0.25)'}
               opacity={windowOpacity(t, z.at ?? 0, z.to)}
             />
           );
         })}
         {(payload.arrows ?? []).map((a, i) => {
-          const progress = interpolate(t, [a.at, a.at + a.drawSec], [0, 1], {
+          const at = a.at ?? 0;
+          const progress = interpolate(t, [at, at + (a.drawSec ?? 0.6)], [0, 1], {
             easing: Easing.inOut(Easing.cubic),
             extrapolateLeft: 'clamp',
             extrapolateRight: 'clamp',
           });
           if (progress <= 0) return null;
-          const style = ARROW[a.style];
+          const style = ARROW[a.style ?? 'pass'];
           const [x0, y0] = view.project(...a.from);
           const [x1, y1] = view.project(...a.to);
           const x = x0 + (x1 - x0) * progress;
@@ -76,7 +77,7 @@ export const TacticalPitch: React.FC<{ payload: TacticalPitchPayloadT }> = ({ pa
           );
         })}
         {payload.ball && <Ball path={payload.ball.path} t={t} project={view.project} />}
-        {payload.players.map((pl) => {
+        {(payload.players ?? []).map((pl) => {
           const team = payload.teams[pl.team];
           const [x, y] = view.project(...positionAt(pl.path as Keyframe[], t));
           return (
@@ -86,7 +87,7 @@ export const TacticalPitch: React.FC<{ payload: TacticalPitchPayloadT }> = ({ pa
                 <text
                   x={x}
                   y={y}
-                  fill={team.textColor}
+                  fill={team.textColor ?? '#FFFFFF'}
                   fontSize={1.75}
                   fontWeight={700}
                   fontFamily={BROADCAST_FONT}

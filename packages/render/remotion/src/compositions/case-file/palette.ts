@@ -18,12 +18,14 @@ export const TAGLINE = 'WHERE THE FINE PRINT GETS READ.';
 // Track F — the `football-archive` documentary skin: deep slate and crisp
 // off-white with turf, amber and signal-red accents (no muddy sepia). Same
 // keys as PALETTE so every case-file component can take either; the folder
-// tans only appear on the default outro.
+// tans only appear on the default outro. The slate is #1A202A rather than
+// the brief's #0D1117: that one reads as black to QA's blackdetect (a dark
+// chart or the end screen would fail the job as "missing asset").
 export const FOOTBALL_ARCHIVE_PALETTE = {
-  background: '#0D1117',
-  backgroundShadow: '#161B22',
+  background: '#1A202A',
+  backgroundShadow: '#232A36',
   highlight: '#F59E0B',
-  bodyLine: '#30363D',
+  bodyLine: '#3A4350',
   folderTanTop: '#30363D',
   folderTanBottom: '#21262D',
   paper: '#F4F6F8',
