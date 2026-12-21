@@ -85,6 +85,7 @@ const remotionEngine = {
         // 1 GB) weren't worth their memory; nearly all the time is Chrome
         // pulling full-size frames out of the clip.
         x264Preset: 'veryfast',
+        ...renderTuning(process.env),
       });
       if (timeline.audioMix) {
         await mixAndMux(
@@ -107,6 +108,34 @@ const remotionEngine = {
     }
   },
 };
+
+// Track F: render tuning for long episodes on small hosts, from env; unset
+// leaves Remotion's defaults (exactly as before). `REMOTION_CONCURRENCY` is a
+// number or a percentage of cores; `REMOTION_MEDIA_CACHE_BYTES` caps the
+// decoded-media caches; `REMOTION_DISALLOW_PARALLEL_ENCODING=true` encodes
+// after rendering instead of alongside (less memory); `REMOTION_GL` picks
+// Chrome's GL backend (e.g. `swangle`).
+type GlBackend = 'swangle' | 'angle' | 'egl' | 'swiftshader' | 'vulkan' | 'angle-egl';
+export function renderTuning(env: Record<string, string | undefined>) {
+  const out: {
+    concurrency?: number | string;
+    offthreadVideoCacheSizeInBytes?: number;
+    mediaCacheSizeInBytes?: number;
+    disallowParallelEncoding?: boolean;
+    chromiumOptions?: { gl: GlBackend };
+  } = {};
+  const c = env.REMOTION_CONCURRENCY?.trim();
+  if (c) out.concurrency = /%$/.test(c) ? c : Number(c);
+  const cache = Number(env.REMOTION_MEDIA_CACHE_BYTES);
+  if (cache > 0) {
+    out.offthreadVideoCacheSizeInBytes = cache;
+    out.mediaCacheSizeInBytes = cache;
+  }
+  if (env.REMOTION_DISALLOW_PARALLEL_ENCODING === 'true') out.disallowParallelEncoding = true;
+  const gl = env.REMOTION_GL?.trim();
+  if (gl) out.chromiumOptions = { gl: gl as GlBackend };
+  return out;
+}
 
 // The master track: narration at each scene's start, the music beds (the
 // last one carried through the outro), ambience and SFX, mastered to the

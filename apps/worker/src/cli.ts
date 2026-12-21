@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseFlags, requireFlag } from './args.ts';
+import { benchCommand } from './commands/bench.ts';
 import { deskSyncCommand } from './commands/desk-sync.ts';
 import { digestCommand } from './commands/digest.ts';
 import { markFailedCommand } from './commands/mark-failed.ts';
@@ -13,6 +14,7 @@ import { validateCommand } from './commands/validate.ts';
 import { workerCommand } from './commands/worker.ts';
 import {
   fakeRunLocalDeps,
+  realBenchDeps,
   realDeskSyncDeps,
   realDigestDeps,
   realMarkFailedDeps,
@@ -145,6 +147,22 @@ async function main(): Promise<number> {
       return result.failed.length > 0 ? 1 : 0;
     }
 
+    case 'bench': {
+      const minutes = typeof flags.minutes === 'string' ? Number(flags.minutes) : 10;
+      const aspect = flags.aspect === '9:16' ? '9:16' : '16:9';
+      await benchCommand(
+        {
+          minutes,
+          aspect,
+          outDir: requireFlag(flags, 'out'),
+          dub: typeof flags.dub === 'string' ? flags.dub : undefined,
+        },
+        realBenchDeps(),
+        logger,
+      );
+      return 0;
+    }
+
     case 'render-dub': {
       const result = await renderDubCommand(
         {
@@ -220,6 +238,7 @@ async function main(): Promise<number> {
           'desk-sync [--days 8]',
           'test-alert',
           'render-dub --job <id> --lang <es|pt|fr> [--trim-silence]',
+          'bench --out <dir> [--minutes 10] [--aspect 16:9|9:16] [--dub es]',
           'mark-failed',
           'music sync|list',
         ],

@@ -41,6 +41,7 @@ import {
   runDeskSyncWatched,
   sendAlertSafely,
 } from './alerts.ts';
+import type { BenchDeps } from './commands/bench.ts';
 import { deskSyncCommand, type DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
@@ -405,6 +406,23 @@ export function realWorkerDeps(
           }
         }
       : undefined,
+  };
+}
+
+// Track F benchmark: the production job deps, with the database and R2
+// swapped out by the bench itself (memory and a local folder).
+export function realBenchDeps(): BenchDeps {
+  const {
+    jobsRepo: _jobs,
+    projectsRepo: _projects,
+    createArtifactsRepo: _artifacts,
+    createStageStore: _stages,
+    createStorage: _storage,
+    ...rest
+  } = realRunJobDeps();
+  return {
+    ...rest,
+    createLocalStorage: (root: string) => createStorageProviderFor('local', { localRoot: root }),
   };
 }
 

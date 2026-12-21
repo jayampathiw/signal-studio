@@ -73,3 +73,62 @@ test('storage-r2 (real): put + signedUrl + presignUpload round-trip', { skip: !R
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('putMultipart: sends a big file in parts, one part in memory at a time, then completes', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { putMultipart } = await import('./storage-r2.ts');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'r2-mp-'));
+  const file = path.join(dir, 'episode.mp4');
+  await writeFile(file, Buffer.alloc(25, 7));
+  const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const client = {
+    send: async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      sent.push({ name: cmd.constructor.name, input: cmd.input });
+      if (cmd.constructor.name === 'CreateMultipartUploadCommand') return { UploadId: 'u1' };
+      if (cmd.constructor.name === 'UploadPartCommand') return { ETag: `e${cmd.input.PartNumber}` };
+      return {};
+    },
+  };
+  try {
+    await putMultipart(client as never, 'b', 'jobs/j/rendered/yt.mp4', file, 25, 10);
+    assert.deepEqual(
+      sent.map((s) => s.name),
+      [
+        'CreateMultipartUploadCommand',
+        'UploadPartCommand',
+        'UploadPartCommand',
+        'UploadPartCommand',
+        'CompleteMultipartUploadCommand',
+      ],
+    );
+    assert.deepEqual(
+      sent
+        .filter((s) => s.name === 'UploadPartCommand')
+        .map((s) => (s.input.Body as Buffer).length),
+      [10, 10, 5],
+    );
+    assert.deepEqual(sent[4].input.MultipartUpload, {
+      Parts: [
+        { ETag: 'e1', PartNumber: 1 },
+        { ETag: 'e2', PartNumber: 2 },
+        { ETag: 'e3', PartNumber: 3 },
+      ],
+    });
+
+    sent.length = 0;
+    const failing = {
+      send: async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        sent.push({ name: cmd.constructor.name, input: cmd.input });
+        if (cmd.constructor.name === 'CreateMultipartUploadCommand') return { UploadId: 'u2' };
+        if (cmd.constructor.name === 'UploadPartCommand') throw new Error('network down');
+        return {};
+      },
+    };
+    await assert.rejects(putMultipart(failing as never, 'b', 'k', file, 25, 10), /network down/);
+    assert.equal(sent.at(-1)!.name, 'AbortMultipartUploadCommand');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
