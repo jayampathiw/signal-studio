@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseFlags, requireFlag } from './args.ts';
+import { deskSyncCommand } from './commands/desk-sync.ts';
 import { digestCommand } from './commands/digest.ts';
 import { markFailedCommand } from './commands/mark-failed.ts';
 import { musicListCommand, musicSyncCommand } from './commands/music.ts';
@@ -10,6 +11,7 @@ import { validateCommand } from './commands/validate.ts';
 import { workerCommand } from './commands/worker.ts';
 import {
   fakeRunLocalDeps,
+  realDeskSyncDeps,
   realDigestDeps,
   realMarkFailedDeps,
   realMusicDeps,
@@ -123,6 +125,13 @@ async function main(): Promise<number> {
       return 0;
     }
 
+    case 'desk-sync': {
+      const days = typeof flags.days === 'string' ? Number(flags.days) : 8;
+      if (!Number.isFinite(days) || days <= 0) throw new Error('--days must be a positive number');
+      const result = await deskSyncCommand({ days }, realDeskSyncDeps(), logger);
+      return result.failed.length > 0 ? 1 : 0;
+    }
+
     case 'mark-failed': {
       await markFailedCommand(
         {
@@ -176,6 +185,7 @@ async function main(): Promise<number> {
           'upload',
           'worker',
           'digest',
+          'desk-sync [--days 8]',
           'mark-failed',
           'music sync|list',
         ],

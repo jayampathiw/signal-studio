@@ -21,6 +21,7 @@ import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-st
 import '@signal-studio/render-remotion';
 import '@signal-studio/render-ffmpeg';
 
+import type { DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
 import type { MusicDeps } from './commands/music.ts';
@@ -28,6 +29,7 @@ import { approvedPublishAt, type RunJobDeps } from './commands/run-job.ts';
 import type { RunLocalDeps } from './commands/run-local.ts';
 import type { UploadDeps } from './commands/upload.ts';
 import type { BossQueue, WorkerDeps } from './commands/worker.ts';
+import { createConfirmDeskPost, createDeskQuery } from './desk.ts';
 import { createCarouselPublishProviderFor, createPublishProviderFor } from './publish.ts';
 import {
   audioDurationSec,
@@ -158,6 +160,24 @@ export function realRunJobDeps(): RunJobDeps {
     // only ever needs that env var) for a job whose project actually has
     // `qa.visionCheck` set; every other job never touches this at all.
     visionCheck: (localPath: string) => createVisionCheck(createAnthropicProvider())(localPath),
+    confirmDeskPost: realConfirmDeskPost(),
+  };
+}
+
+function realConfirmDeskPost() {
+  const url = process.env.DESK_DATABASE_URL;
+  return url ? createConfirmDeskPost(createDeskQuery(url)) : undefined;
+}
+
+export function realDeskSyncDeps(): DeskSyncDeps {
+  const confirmDeskPost = realConfirmDeskPost();
+  if (!confirmDeskPost) throw new Error('desk-sync: DESK_DATABASE_URL is not set');
+  const client = createEngineClient();
+  const jobsRepo = new JobsRepo(client);
+  return {
+    listDelivered: () => jobsRepo.listByStatus('delivered'),
+    createArtifactsRepo: (orgId: string) => new ArtifactsRepo(client, orgId),
+    confirmDeskPost,
   };
 }
 
