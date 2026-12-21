@@ -19,7 +19,34 @@ test('buildMotionFilter: "hold" crops a fixed window from the overscanned canvas
 test('buildMotionFilter: "push" produces a per-frame zoom scale expression using t', () => {
   const vf = buildMotionFilter({ motion: 'push', durationSec: 5 });
   assert.ok(vf.includes('eval=frame'));
-  assert.ok(vf.includes('1+0.22*min(t'));
+  // Track F (D6): the playbook's eased push to 1.12, not the old linear 1.22.
+  assert.ok(vf.includes('1+0.1200*if(lt(min(t'));
+  assert.ok(!vf.includes('0.22'));
+});
+
+test('buildMotionFilter: every zoom preset is a filter ffmpeg accepts, eased within the playbook', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const run = promisify(execFile);
+  for (const motion of ['push', 'micro_push', 'pull', 'smash'] as const) {
+    const vf = buildMotionFilter({ motion, durationSec: 2, width: 320, height: 180 });
+    await run('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=640x360:r=25:d=2',
+      '-vf',
+      vf,
+      '-frames:v',
+      '50',
+      '-f',
+      'null',
+      '-',
+    ]);
+  }
+  assert.match(buildMotionFilter({ motion: 'smash', durationSec: 8 }), /min\(t\\,1\.500000\)/);
 });
 
 test('buildMotionFilter: regrade appends the matching colorbalance filter', () => {

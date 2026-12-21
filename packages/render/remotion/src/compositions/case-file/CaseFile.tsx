@@ -1,3 +1,5 @@
+import type { MotionKind } from '@signal-studio/core/motion';
+import type { ScorebugT, TacticalPitchPayloadT } from '@signal-studio/core/schemas';
 import type { CaptionWord, HighlightBox, ZoomRegion } from '@signal-studio/types/timeline';
 import { AbsoluteFill, Audio, Img, Sequence, useVideoConfig } from 'remotion';
 
@@ -5,6 +7,7 @@ import { CaptionLayer } from './CaptionLayer';
 import { StockVideo } from './StockVideo';
 import { TitleOverlay } from './TitleOverlay';
 import { resolveAsset } from '../resolve-asset';
+import { AiBadge } from './AiBadge';
 import { AnimatedCounter, type CounterVisual } from './charts/AnimatedCounter';
 import { BarChart, type BarChartVisual } from './charts/BarChart';
 import { MechanismScene, type MechanismVisual } from './charts/MechanismScene';
@@ -13,14 +16,20 @@ import { ResolutionScene, type ResolutionVisual } from './charts/ResolutionScene
 import { SpeechBubbles, type SpeechBubblesVisual } from './charts/SpeechBubbles';
 import { WaveformOverlay } from './charts/WaveformOverlay';
 import { DocumentHighlight } from './DocumentHighlight';
+import { EndScreen, SkinOutro } from './EndScreen';
 import { IntroOutroCard } from './IntroOutroCard';
-import { PALETTE } from './palette';
+import { getPalette, PALETTE, type Skin } from './palette';
+import { PaletteContext } from './palette-context';
+import { LowerThird } from '../tactical/LowerThird';
+import { Scorebug } from '../tactical/Scorebug';
+import { TacticalPitch } from '../tactical/TacticalPitch';
 
 export const OUTRO_FRAMES = 75; // 2.5s @ 30fps
 const FULL_PAGE: ZoomRegion = { x: 0, y: 0, width: 1, height: 1 };
 const isVideoAsset = (url: string) => /\.(mp4|mov|webm|m4v)$/i.test(url);
 
 type SceneVisual =
+  | TacticalPitchPayloadT
   | CounterVisual
   | BarChartVisual
   | MechanismVisual
@@ -44,6 +53,11 @@ export type CaseFileScene = {
   overlay?: { text: string; inSec: number; outSec: number } | null;
   // The scene's clip ends this many seconds in; hold its last frame after.
   sourceDurationSec?: number | null;
+  // Track F: pinned overlays (outside the zoom layer) and a still's Ken Burns.
+  aiLabel?: string | null;
+  scorebug?: ScorebugT | null;
+  lowerThird?: { title: string; subtitle?: string; fromSec?: number; toSec?: number } | null;
+  motion?: MotionKind | null;
 };
 
 export type CaseFileProps = {
@@ -58,6 +72,11 @@ export type CaseFileProps = {
   // Track F: false leaves spoken captions out (a 16:9 documentary ships them
   // as an .srt); default true.
   burnCaptions?: boolean;
+  // Track F: the look (palette, outro), the outro/end-screen wordmark, and
+  // how long the 16:9 end screen holds clean zones for YouTube's elements.
+  skin?: Skin | null;
+  wordmark?: string | null;
+  endScreenSecs?: number | null;
   scenes: CaseFileScene[];
 };
 
@@ -86,6 +105,8 @@ function renderVisual(visual: SceneVisual, opening: boolean) {
       return <SpeechBubbles visual={visual} opening={opening} />;
     case 'pointerCard':
       return <PointerCard visual={visual} opening={opening} />;
+    case 'tacticalPitch':
+      return <TacticalPitch payload={visual} />;
   }
 }
 
@@ -105,8 +126,13 @@ export const CaseFile: React.FC<CaseFileProps> = ({
   watermarkUrl,
   caseMeta,
   burnCaptions = true,
+  skin,
+  wordmark,
+  endScreenSecs,
 }) => {
-  const { fps } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
+  const palette = getPalette(skin);
+  const football = skin === 'football-archive';
   // Data Visualization format drops the outro brand card — feedback found a static
   // card disrupts pacing on a short-form (55-65s) video; source citation moves to
   // the video description instead (register-case.mjs already reads case.json's
@@ -144,80 +170,101 @@ export const CaseFile: React.FC<CaseFileProps> = ({
   });
   const outroFrom = cursor;
 
-  // Brand navy under everything, so nothing can show the default black.
+  const totalFrames = outroFrom + (showOutro ? OUTRO_FRAMES : 0);
+  const endFrames =
+    football && width > height ? Math.min(Math.round((endScreenSecs ?? 0) * fps), totalFrames) : 0;
+
+  // The skin's background under everything, so nothing can show the default black.
   return (
-    <AbsoluteFill style={{ backgroundColor: PALETTE.background }}>
-      {placedScenes.map(({ scene, imageUrl, zoomFrom, zoomTo, from, durationInFrames }) => (
-        <Sequence key={scene.id} from={from} durationInFrames={durationInFrames}>
-          {scene.visual ? (
-            renderVisual(scene.visual, from === 0)
-          ) : isVideoAsset(imageUrl) ? (
-            <StockVideo videoUrl={imageUrl} holdFromSec={scene.sourceDurationSec ?? undefined}>
-              {scene.waveformOverlay && <WaveformOverlay />}
-            </StockVideo>
-          ) : (
-            <DocumentHighlight
-              imageUrl={imageUrl}
-              highlights={scene.highlights}
-              zoomFrom={zoomFrom}
-              zoomTo={zoomTo}
-              autoZoom={caseMeta?.autoZoom === true && !scene.zoomFrom && !scene.zoomTo}
-              opening={from === 0}
-            />
-          )}
-          {burnCaptions && (
-            <CaptionLayer text={scene.captionText} words={scene.words} plate={!scene.visual} />
-          )}
-          {scene.overlay && <TitleOverlay {...scene.overlay} />}
-          {scene.narrationUrl && <Audio src={resolveAsset(scene.narrationUrl)} />}
-        </Sequence>
-      ))}
+    <PaletteContext.Provider value={palette}>
+      <AbsoluteFill style={{ backgroundColor: palette.background }}>
+        {placedScenes.map(({ scene, imageUrl, zoomFrom, zoomTo, from, durationInFrames }) => (
+          <Sequence key={scene.id} from={from} durationInFrames={durationInFrames}>
+            {scene.visual ? (
+              renderVisual(scene.visual, from === 0)
+            ) : isVideoAsset(imageUrl) ? (
+              <StockVideo videoUrl={imageUrl} holdFromSec={scene.sourceDurationSec ?? undefined}>
+                {scene.waveformOverlay && <WaveformOverlay />}
+              </StockVideo>
+            ) : (
+              <DocumentHighlight
+                imageUrl={imageUrl}
+                highlights={scene.highlights}
+                zoomFrom={zoomFrom}
+                zoomTo={zoomTo}
+                autoZoom={
+                  caseMeta?.autoZoom === true && !scene.zoomFrom && !scene.zoomTo && !scene.motion
+                }
+                motion={!scene.zoomFrom && !scene.zoomTo ? scene.motion : undefined}
+                opening={from === 0}
+              />
+            )}
+            {scene.scorebug &&
+              !(scene.visual?.kind === 'tacticalPitch' && scene.visual.scorebug) && (
+                <Scorebug scorebug={scene.scorebug} />
+              )}
+            {scene.lowerThird && <LowerThird {...scene.lowerThird} />}
+            {scene.aiLabel && <AiBadge label={scene.aiLabel} />}
+            {burnCaptions && (
+              <CaptionLayer text={scene.captionText} words={scene.words} plate={!scene.visual} />
+            )}
+            {scene.overlay && <TitleOverlay {...scene.overlay} />}
+            {scene.narrationUrl && <Audio src={resolveAsset(scene.narrationUrl)} />}
+          </Sequence>
+        ))}
 
-      {showOutro && (
-        <Sequence from={outroFrom} durationInFrames={OUTRO_FRAMES}>
-          <IntroOutroCard />
-        </Sequence>
-      )}
+        {showOutro && (
+          <Sequence from={outroFrom} durationInFrames={OUTRO_FRAMES}>
+            {football ? <SkinOutro wordmark={wordmark ?? undefined} /> : <IntroOutroCard />}
+          </Sequence>
+        )}
 
-      {watermarkUrl && (
-        <Img
-          src={resolveAsset(watermarkUrl)}
-          style={{ position: 'absolute', bottom: 32, right: 32, width: 160, opacity: 0.9 }}
-        />
-      )}
-      {caseMeta?.specimen && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 24,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            background: PALETTE.highlight,
-            color: PALETTE.background,
-            fontWeight: 700,
-            fontSize: 20,
-            letterSpacing: 1.5,
-            padding: '8px 20px',
-            borderRadius: 6,
-          }}
-        >
-          SPECIMEN — NOT A REAL CASE
-        </div>
-      )}
-      {caseMeta?.sourceCitation && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 16,
-            left: 32,
-            color: 'rgba(244,239,230,0.6)',
-            fontSize: 16,
-          }}
-        >
-          {caseMeta.sourceCitation}
-        </div>
-      )}
-    </AbsoluteFill>
+        {endFrames > 0 && (
+          <Sequence from={totalFrames - endFrames} durationInFrames={endFrames}>
+            <EndScreen wordmark={wordmark ?? undefined} />
+          </Sequence>
+        )}
+
+        {watermarkUrl && (
+          <Img
+            src={resolveAsset(watermarkUrl)}
+            style={{ position: 'absolute', bottom: 32, right: 32, width: 160, opacity: 0.9 }}
+          />
+        )}
+        {caseMeta?.specimen && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 24,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: palette.highlight,
+              color: palette.background,
+              fontWeight: 700,
+              fontSize: 20,
+              letterSpacing: 1.5,
+              padding: '8px 20px',
+              borderRadius: 6,
+            }}
+          >
+            SPECIMEN — NOT A REAL CASE
+          </div>
+        )}
+        {caseMeta?.sourceCitation && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              left: 32,
+              color: 'rgba(244,239,230,0.6)',
+              fontSize: 16,
+            }}
+          >
+            {caseMeta.sourceCitation}
+          </div>
+        )}
+      </AbsoluteFill>
+    </PaletteContext.Provider>
   );
 };
 

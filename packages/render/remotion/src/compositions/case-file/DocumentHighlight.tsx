@@ -1,3 +1,4 @@
+import { motionScale, type MotionKind } from '@signal-studio/core/motion';
 import type { HighlightBox, ZoomRegion } from '@signal-studio/types/timeline';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -11,7 +12,7 @@ import {
 } from 'remotion';
 
 import { planAutoZoom, regionAt } from './auto-zoom';
-import { PALETTE } from './palette';
+import { usePalette } from './palette-context';
 import { resolveAsset } from '../resolve-asset';
 
 type Props = {
@@ -24,6 +25,9 @@ type Props = {
   // The video's first scene: the camera starts on the first highlight and
   // that highlight is drawn from frame 0 (the feed preview / cover).
   opening?: boolean;
+  // Track F: a still's eased Ken Burns preset (packages/core motion.ts),
+  // centred on the image, instead of zoomFrom/zoomTo.
+  motion?: MotionKind | null;
 };
 
 const FULL_PAGE: ZoomRegion = { x: 0, y: 0, width: 1, height: 1 };
@@ -72,7 +76,9 @@ export const DocumentHighlight: React.FC<Props> = ({
   zoomTo,
   autoZoom,
   opening = false,
+  motion,
 }) => {
+  const palette = usePalette();
   const frame = useCurrentFrame();
   const { durationInFrames, fps, width: frameWidth, height: frameHeight } = useVideoConfig();
   const resolvedUrl = resolveAsset(imageUrl);
@@ -90,15 +96,26 @@ export const DocumentHighlight: React.FC<Props> = ({
           opening,
         })
       : [];
+  const kenBurns =
+    motion && motion !== 'none'
+      ? motionScale(motion, frame / fps, durationInFrames / fps)
+      : undefined;
   const region: ZoomRegion =
-    autoKeys.length > 0
-      ? regionAt(autoKeys, frame / fps)
-      : {
-          x: lerp(from.x, to.x, t),
-          y: lerp(from.y, to.y, t),
-          width: lerp(from.width, to.width, t),
-          height: lerp(from.height, to.height, t),
-        };
+    kenBurns !== undefined
+      ? {
+          x: (1 - 1 / kenBurns) / 2,
+          y: (1 - 1 / kenBurns) / 2,
+          width: 1 / kenBurns,
+          height: 1 / kenBurns,
+        }
+      : autoKeys.length > 0
+        ? regionAt(autoKeys, frame / fps)
+        : {
+            x: lerp(from.x, to.x, t),
+            y: lerp(from.y, to.y, t),
+            width: lerp(from.width, to.width, t),
+            height: lerp(from.height, to.height, t),
+          };
 
   // Default bumped from 0.55 — at that opacity the multiply-blended fill read as a
   // washed-out gray/tan wash rather than a solid highlighter mark (review feedback
@@ -158,7 +175,7 @@ export const DocumentHighlight: React.FC<Props> = ({
   const translateY = frameHeight / 2 - (rect.top + rect.height / 2) * scale;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: PALETTE.background, overflow: 'hidden' }}>
+    <AbsoluteFill style={{ backgroundColor: palette.background, overflow: 'hidden' }}>
       {/* Single shared transform so the image and the highlight box move in lockstep —
           applying it separately to each would let them drift out of alignment. */}
       <AbsoluteFill
@@ -183,10 +200,10 @@ export const DocumentHighlight: React.FC<Props> = ({
                 top: page.top + h.y * page.height,
                 width: h.width * page.width,
                 height: h.height * page.height,
-                background: PALETTE.highlight,
+                background: palette.highlight,
                 opacity,
                 mixBlendMode: 'multiply',
-                boxShadow: `0 0 0 3px ${PALETTE.highlight}`,
+                boxShadow: `0 0 0 3px ${palette.highlight}`,
               }}
             />
           ))}

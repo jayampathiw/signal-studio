@@ -10,8 +10,8 @@ import { promisify } from 'node:util';
 
 import { drawtextText } from './drawtext.ts';
 import { BEBAS_FONT, SERIF_FONT } from './fonts.ts';
-import { measureTextWidth } from './text-metrics.ts';
 import { AR } from './stills-render.ts';
+import { measureTextWidth } from './text-metrics.ts';
 
 const execFileAsync = promisify(execFile);
 
