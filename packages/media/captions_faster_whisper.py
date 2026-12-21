@@ -30,17 +30,23 @@ def main() -> None:
         print("faster-whisper model cached", file=sys.stderr)
         return
     if len(sys.argv) < 2:
-        print("Usage: captions_faster_whisper.py <audio_path> [initial_prompt]", file=sys.stderr)
+        print(
+            "Usage: captions_faster_whisper.py <audio_path> [initial_prompt] [language]",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     audio_path = sys.argv[1]
-    initial_prompt = sys.argv[2] if len(sys.argv) > 2 else None
+    initial_prompt = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+    # ISO 639-1, e.g. "es" for a Spanish dub; detected when not given.
+    language = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
 
     model = load_model()
     segments, _info = model.transcribe(
         audio_path,
         word_timestamps=True,
         initial_prompt=initial_prompt,
+        language=language,
     )
 
     words = []

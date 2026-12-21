@@ -352,17 +352,19 @@ function numbersToFigures(words: WordTimingT[]): WordTimingT[] {
  */
 export async function narrationCaptionWords(
   wordTimings: CaptionsProvider['wordTimings'] | undefined,
-  narration: { wavPath: string; text: string; durationSec: number },
+  narration: { wavPath: string; text: string; durationSec: number; language?: string },
   onError: (err: unknown) => void,
 ): Promise<WordTimingT[]> {
   let heard: WordTimingT[] = [];
   if (wordTimings) {
-    heard = await wordTimings({ wavPath: narration.wavPath, hintText: narration.text }).catch(
-      (err: unknown) => {
-        onError(err);
-        return [];
-      },
-    );
+    heard = await wordTimings({
+      wavPath: narration.wavPath,
+      hintText: narration.text,
+      language: narration.language,
+    }).catch((err: unknown) => {
+      onError(err);
+      return [];
+    });
   }
   return tidyCaptionWords(scriptTimedWords(narration.text, heard, narration.durationSec));
 }

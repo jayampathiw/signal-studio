@@ -197,6 +197,60 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
   );
 
   server.registerTool(
+    'render_dub',
+    {
+      title: 'Render dub',
+      description:
+        'Make an audio-only dub (e.g. Spanish) of a finished case-file episode for YouTube Studio\'s multi-language audio. The job must have rendered with its own mix (music segments, ambience or SFX), which locks each shot\'s place in the picture. Give one translated narration per narrated shot: upload each with presign_upload (shotId "dub-<lang>", file "<shotId>.wav", .mp3, .m4a or raw .pcm) or pass links in tracks. Each read goes in its shot\'s slot; one up to 12% too long is sped up, anything longer fails with the shots to cut. scripts (translated text per shot) gives the .srt the right spelling. The dub runs on the worker; get_job then lists it under media.audio and media.captions. Upload it by hand in YouTube Studio → Languages → Add language → Dub.',
+      inputSchema: {
+        id: z.string().min(1),
+        lang: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/, 'a language code such as es, pt or fr'),
+        tracks: z.record(z.string(), z.string().url()).optional(),
+        scripts: z.record(z.string(), z.string().min(1)).optional(),
+        trimSilence: z.boolean().optional(),
+      },
+    },
+    async ({ id, lang, tracks, scripts, trimSilence }) => {
+      const job = await deps.jobsRepo.getById(id);
+      if (!job || job.org_id !== orgId) {
+        return { content: [{ type: 'text', text: 'Job not found' }], isError: true };
+      }
+      const artifacts = await deps.createArtifactsRepo(orgId).listForJob(id);
+      if (!artifacts.some((a) => a.kind === 'master-timings')) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'This job has no picture lock: only a case-file episode rendered with its own mix (music segments, ambience or SFX) can be dubbed.',
+            },
+          ],
+          isError: true,
+        };
+      }
+      if (!deps.dispatcher.dispatchDub) {
+        return {
+          content: [{ type: 'text', text: 'Dubs run on the queue worker (DISPATCH_MODE=queue).' }],
+          isError: true,
+        };
+      }
+      await deps.dispatcher.dispatchDub({ jobId: id, lang, tracks, scripts, trimSilence });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              queued: true,
+              jobId: id,
+              lang,
+              next: 'get_job lists the dub under media.audio (and its .srt under media.captions) once the worker has made it',
+            }),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
     'cancel_job',
     {
       title: 'Cancel job',

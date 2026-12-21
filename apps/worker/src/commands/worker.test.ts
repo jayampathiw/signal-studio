@@ -515,3 +515,45 @@ test('handleJob: a job cancelled mid-run completes quietly, with nothing reporte
   );
   assert.deepEqual(reported, []);
 });
+
+test('handleJob: a dub payload goes to runDub, never runJob; a dub that would fail again is not retried', async () => {
+  const dubs: unknown[] = [];
+  const deps = {
+    runJob: async () => {
+      throw new Error('runJob must not run for a dub');
+    },
+    runDub: async (p: unknown) => void dubs.push(p),
+    heartbeat: async () => {},
+  };
+  const payload = { jobId: 'job-1', mode: 'dub' as const, lang: 'es', scripts: { s1: 'Hola.' } };
+  await handleJob(payload, deps, createLogger({ level: 'error' }));
+  assert.deepEqual(dubs, [payload]);
+
+  const logger = createLogger({ level: 'error' });
+  await assert.doesNotReject(() =>
+    handleJob(
+      payload,
+      {
+        ...deps,
+        runDub: async () => {
+          throw new NonRetryableError('shot b too long');
+        },
+      },
+      logger,
+    ),
+  );
+  await assert.rejects(
+    () =>
+      handleJob(
+        payload,
+        {
+          ...deps,
+          runDub: async () => {
+            throw new Error('R2 timeout');
+          },
+        },
+        logger,
+      ),
+    /R2 timeout/,
+  );
+});

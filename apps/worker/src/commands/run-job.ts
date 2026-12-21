@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { resolveJob, type ResolvedJob } from '@signal-studio/core/resolve';
 import { StageRunner, type Job, type JobStageStore } from '@signal-studio/core/runner';
 import {
+  musicTrackKey,
   OUTPUT_PLATFORMS,
   type CarouselOutputT,
   type ManifestT,
@@ -80,7 +81,15 @@ import {
 } from '../caption-words.ts';
 import { syncDeskPost, type ConfirmDeskPost } from '../desk.ts';
 import type { Logger } from '../logger.ts';
+import {
+  buildMasterTimings,
+  MASTER_TIMINGS_KIND,
+  masterTimingsKey,
+  type MasterTimings,
+  type MusicSource,
+} from '../master-timings.ts';
 import { resolveMusicBed } from '../music.ts';
+import { downloadNarration, normaliseNarration, type RawAudio } from '../narration.ts';
 import { resolveShotSources } from '../sources.ts';
 import { timelineSrt } from '../srt.ts';
 
@@ -412,6 +421,16 @@ export type TemplateHandler = {
 // Track A (ADR-002) — shared by the two templates that take a music bed
 // from the job. A track must be allowed on every platform the job lands on:
 // its rendered outputs and its publish targets.
+// Track F (football documentary) features in use on this job.
+function isTrackFJob(manifest: ManifestT): boolean {
+  return (
+    !!manifest.case_file?.skin ||
+    !!manifest.audio.music.segments ||
+    !!manifest.audio.ambience ||
+    manifest.shots.some((s) => s.narration || s.sfx)
+  );
+}
+
 // Track F: spoken captions are burned into the picture unless the manifest
 // turns them off for this output (a 16:9 documentary ships an .srt instead).
 function burnsCaptions(manifest: ManifestT, outputId: string): boolean {
@@ -590,7 +609,10 @@ const SFX_GAIN_DB = -14;
 type EpisodeAudio = Pick<
   CaseFileCompileParams,
   'musicSegments' | 'ambience' | 'sfxForScene' | 'loudness'
->;
+> & {
+  // Where each music segment came from, for the picture lock (dubs re-fetch).
+  musicSources: MusicSource[];
+};
 
 // A case-file job takes the mixed path only when it asks for chapter music,
 // ambience or SFX. A plain `audio.music` mood stays ignored on case-file
@@ -619,12 +641,15 @@ async function resolveEpisodeAudio(ctx: TemplateHandlerCtx): Promise<EpisodeAudi
   const bedLufs = audio.music.bed_lufs;
   const levelled = async (file: string) => Math.min(bedLufs - (await deps.measureLufs!(file)), 6);
   const musicSegments: NonNullable<EpisodeAudio['musicSegments']> = [];
+  const musicSources: MusicSource[] = [];
   for (const [i, seg] of segments.entries()) {
     let file: string | undefined;
     let gainDb = seg.gain_db;
     if (seg.kit) {
       file = kit[seg.kit];
+      musicSources.push({ kind: 'kit', key: seg.kit });
     } else if (seg.file && /^https?:\/\//i.test(seg.file)) {
+      musicSources.push({ kind: 'url', url: seg.file });
       file = path.join(tmpDir, 'music', `segment-${i}${path.extname(new URL(seg.file).pathname)}`);
       await mkdir(path.dirname(file), { recursive: true });
       const res = await (ctx.fetchFn ?? fetch)(seg.file);
@@ -658,6 +683,11 @@ async function resolveEpisodeAudio(ctx: TemplateHandlerCtx): Promise<EpisodeAudi
       }
       file = picked.path;
       gainDb ??= picked.gainDb;
+      musicSources.push(
+        picked.track
+          ? { kind: 'storage', key: musicTrackKey(picked.track) }
+          : { kind: 'url', url: picked.path },
+      );
     }
     gainDb ??= await levelled(file!);
     musicSegments.push({
@@ -685,6 +715,7 @@ async function resolveEpisodeAudio(ctx: TemplateHandlerCtx): Promise<EpisodeAudi
   });
   return {
     musicSegments,
+    musicSources,
     ambience: audio.ambience && { path: kit[audio.ambience.key], gainDb: audio.ambience.gain_db },
     sfxForScene: (id) => sfxByShot.get(id) ?? [],
     loudness: {
@@ -692,6 +723,72 @@ async function resolveEpisodeAudio(ctx: TemplateHandlerCtx): Promise<EpisodeAudi
       maxTruePeakDb: project.qa?.maxTruePeakDb ?? -1,
     },
   };
+}
+
+// Track F: shots whose narration was recorded or generated elsewhere, as
+// local 48 kHz WAVs the tts stage uses instead of Kokoro.
+async function resolveSuppliedNarration(
+  ctx: TemplateHandlerCtx,
+): Promise<Record<string, string> | undefined> {
+  const { job, storage, fetchFn, tmpDir, deps } = ctx;
+  const shots = job.manifest.shots.filter((s) => s.narration);
+  if (shots.length === 0) return undefined;
+  if (!deps.audioDurationSec) {
+    throw new Error('run-job: supplied narration needs audioDurationSec to time it');
+  }
+  const rawDir = path.join(tmpDir, 'narration-raw');
+  const out: Record<string, string> = {};
+  for (const shot of shots) {
+    const raw: RawAudio =
+      typeof shot.narration === 'string'
+        ? {
+            path: await downloadRawAsset(storage, job.id, shot.id, shot.narration, rawDir, fetchFn),
+            pcmRate: /\.(pcm|raw|l16)$/i.test(shot.narration) ? 24000 : undefined,
+          }
+        : await downloadNarration(shot.narration!.url, shot.id, rawDir, fetchFn);
+    out[shot.id] = await withStage('tts', () =>
+      normaliseNarration(
+        raw,
+        path.join(tmpDir, 'narration', `${shot.id}.wav`),
+        job.manifest.audio.trim_silence === true,
+      ),
+    );
+  }
+  ctx.logger.info('case-file: supplied narration', { shots: Object.keys(out) });
+  return out;
+}
+
+// Track F: with `audio.lock_scene_durations`, an earlier render's picture
+// lock fixes each scene's length (new narration then has to fit).
+async function lockedDurations(
+  ctx: TemplateHandlerCtx,
+): Promise<Record<string, number> | undefined> {
+  const { job, deps, fetchFn } = ctx;
+  if (!job.manifest.audio.lock_scene_durations) return undefined;
+  const rows = await deps.createArtifactsRepo(job.org_id).listForJob(job.id);
+  const latest = rows
+    .filter((a) => a.kind === MASTER_TIMINGS_KIND)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  if (!latest) {
+    ctx.logger.info('case-file: lock_scene_durations set, no earlier picture lock yet');
+    return undefined;
+  }
+  const res = await fetchFn(await ctx.storage.signedUrl(masterTimingsKey(job.id)));
+  if (!res.ok) throw new Error(`run-job: picture lock unreadable (HTTP ${res.status})`);
+  const timings = (await res.json()) as MasterTimings;
+  return Object.fromEntries(timings.shots.map((s) => [s.id, s.durationMs / 1000]));
+}
+
+async function saveMasterTimings(ctx: TemplateHandlerCtx, timings: MasterTimings) {
+  const file = path.join(ctx.tmpDir, 'master-timings.json');
+  await writeFile(file, JSON.stringify(timings, null, 2));
+  const { url } = await ctx.storage.put({ localPath: file, key: masterTimingsKey(ctx.job.id) });
+  await ctx.deps
+    .createArtifactsRepo(ctx.job.org_id)
+    .record(ctx.job.id, 'render', MASTER_TIMINGS_KIND, url, {
+      durationMs: timings.durationMs,
+      shots: timings.shots.length,
+    });
 }
 
 // Measured lengths of the job's video clips, for case-file's shortfall check.
@@ -727,15 +824,19 @@ const caseFileHandler: TemplateHandler = {
     }
 
     const stageJob: Job = { id: job.id, manifest: job.manifest, workDir: tmpDir };
+    const supplied = await resolveSuppliedNarration(ctx);
     runner.register(
       createTtsStage({
         synthesise: deps.synthesise,
         voice: resolvedJob.voice,
         speed: resolvedJob.speed,
+        supplied,
+        measure: deps.audioDurationSec,
       }),
     );
     const stageOutputs = await runner.run(stageJob, () => ctx.signal.aborted);
     const ttsOut = stageOutputs.get('tts:') as { durations: Record<string, number> } | undefined;
+    const locked = await lockedDurations(ctx);
 
     const scenes = job.manifest.shots.map((shot) => ({
       id: shot.id,
@@ -754,7 +855,9 @@ const caseFileHandler: TemplateHandler = {
       openingQuote: firstQuote(shot),
     }));
 
-    const episodeAudio = await resolveEpisodeAudio(ctx);
+    const { musicSources, ...episodeAudio } = (await resolveEpisodeAudio(ctx)) ?? {
+      musicSources: undefined,
+    };
     const clipSecs = await clipDurations(
       ctx,
       Object.fromEntries(scenes.map((s) => [s.id, s.imagePath])),
@@ -790,8 +893,25 @@ const caseFileHandler: TemplateHandler = {
         burnCaptions: burnsCaptions(job.manifest, outputId),
         clipDurationSec: (sceneId) => clipSecs[sceneId],
         clipEndBehavior: caseConfig.clipEndBehavior,
+        lockedDurationSec: locked && ((sceneId) => locked[sceneId]),
         onWarning: (message) => ctx.logger.warn(`case-file: ${message}`, { outputId }),
       });
+    }
+    // An episode with its own mix gets a picture lock, so dubs can be cut
+    // against it later without rendering the picture again.
+    const master = timelines[resolvedJob.outputs[0]];
+    if (musicSources && master?.audioMix) {
+      await saveMasterTimings(
+        ctx,
+        buildMasterTimings({
+          jobId: job.id,
+          manifest: job.manifest,
+          timeline: master,
+          language: ctx.project.language ?? 'en',
+          musicSources,
+          sfxGainDb: SFX_GAIN_DB,
+        }),
+      );
     }
     return { timelines, engine: 'remotion' };
   },
@@ -824,7 +944,9 @@ function sceneCaptionWords(
   sceneId: string,
   narration: { wavPath: string; text: string; durationSec: number },
 ): Promise<WordTimingT[]> {
-  return narrationCaptionWords(ctx.deps.wordTimings, narration, (err) =>
+  // Track F jobs pin Whisper to the project's language; others keep detection.
+  const language = isTrackFJob(ctx.job.manifest) ? ctx.project.language : undefined;
+  return narrationCaptionWords(ctx.deps.wordTimings, { ...narration, language }, (err) =>
     ctx.logger.error(`captions: transcription failed for ${sceneId}, using even timing`, {
       jobId: ctx.job.id,
       error: String(err),

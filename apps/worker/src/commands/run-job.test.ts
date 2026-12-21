@@ -677,7 +677,7 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
         voiceover_text: 'Then the whistle.',
         sfx: [{ key: 'ref_whistle', atSec: 1.5 }],
       },
-      { id: 'c', voiceover_text: 'And the silence after.' },
+      { id: 'c', voiceover_text: 'And the silence after.', narration: 'c-ai-studio.wav' },
     ],
     audio: {
       voice: 'bm_george',
@@ -697,6 +697,21 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
   const stored: string[] = [];
   const records: Array<{ kind: string; meta: unknown }> = [];
   const kitRequests: string[][] = [];
+  const synthesised: string[] = [];
+  const stageRuns = new Map<string, unknown>();
+  const savedJson: Record<string, string> = {};
+  // A real (tiny) WAV for shot c's supplied narration.
+  const narrationWav = path.join(os.tmpdir(), `ufa-narration-${Date.now()}.wav`);
+  await promisify(execFile)('ffmpeg', [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=300:duration=1',
+    '-ar',
+    '24000',
+    narrationWav,
+  ]);
   const project = {
     slug: 'ufa',
     orgId: 'org',
@@ -737,19 +752,23 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
       listForJob: async () => [],
     }),
     createStageStore: () => ({
-      getLastRun: async () => null,
+      getLastRun: async (_j: string, stage: string, out?: string) =>
+        stageRuns.get(`${stage}:${out ?? ''}`) ?? null,
       recordStart: async () => {},
-      recordEnd: async () => {},
+      recordEnd: async (_j: string, stage: string, result: never, out?: string) =>
+        void stageRuns.set(`${stage}:${out ?? ''}`, result),
       log: async () => {},
     }),
     createStorage: () => ({
       signedUrl: async (key: string) => `https://storage.test/${key}`,
-      put: async ({ key }: { key: string }) => {
+      put: async ({ key, localPath }: { key: string; localPath: string }) => {
         stored.push(key);
+        if (key.endsWith('.json')) savedJson[key] = await readFile(localPath, 'utf8');
         return { url: `https://storage.test/${key}` };
       },
     }),
-    synthesise: async () => {
+    synthesise: async ({ text }: { text: string }) => {
+      synthesised.push(text);
       const wavPath = path.join(os.tmpdir(), `ufa-vo-${Math.random()}.wav`);
       await writeFile(wavPath, 'wav');
       return { wavPath, durationSec: 3 };
@@ -759,7 +778,11 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
       return Object.fromEntries(keys.map((k) => [k, path.join(dir, `kit_${k}.mp3`)]));
     },
     measureLufs: async (file: string) => (file.includes('tension') ? -16 : -30),
-    fetchFn: (async () => new Response('mp3-bytes')) as unknown as typeof fetch,
+    audioDurationSec: async (file: string) => (file.endsWith('c.wav') ? 2.4 : 3),
+    fetchFn: (async (url: string) =>
+      url.includes('/uploads/c/c-ai-studio.wav')
+        ? new Response(await readFile(narrationWav))
+        : new Response('mp3-bytes')) as unknown as typeof fetch,
     compileCaseFile,
     render: async (timeline: TimelineT, opts: { outputDir: string }) => {
       await mkdir(opts.outputDir, { recursive: true });
@@ -783,6 +806,29 @@ test('runJob: a case-file episode with music segments, ambience and SFX renders 
   await runJob({ jobId: 'job-9' }, deps, createLogger({ level: 'error' }));
 
   assert.deepEqual(kitRequests, [['tension', 'stadium_hum', 'ref_whistle']]);
+  // Shot c's AI Studio read replaced Kokoro, and its measured 2.4 s timed it.
+  assert.deepEqual(synthesised, ['Kick-off in Asuncion.', 'Then the whistle.']);
+  assert.equal(rendered[0].scenes[2].durationSecs, 2.4 + 0.5);
+  // The picture lock: every shot's place, and what the beds were made from.
+  const lock = JSON.parse(savedJson['jobs/job-9/meta/master-timings.json']);
+  assert.deepEqual(
+    lock.shots.map((s: { id: string; startMs: number }) => [s.id, s.startMs]),
+    [
+      ['a', 0],
+      ['b', 3500],
+      ['c', 7000],
+    ],
+  );
+  assert.equal(lock.durationMs, Math.round(((105 + 105 + 87 + 75) / 30) * 1000));
+  assert.deepEqual(
+    lock.music.map((m: { source: unknown }) => m.source),
+    [
+      { kind: 'kit', key: 'tension' },
+      { kind: 'url', url: 'https://cdn.test/reflective.mp3' },
+    ],
+  );
+  assert.deepEqual(lock.sfx, [{ key: 'ref_whistle', atSec: 5, gainDb: -14 }]);
+  assert.ok(records.some((r) => r.kind === 'master-timings'));
   const timeline = rendered[0];
   assert.equal(timeline.muted, true);
   assert.deepEqual(timeline.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });

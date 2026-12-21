@@ -509,6 +509,7 @@ test('the server advertises the planned tools plus queue/cancel/delete and get_r
     'list_projects',
     'presign_upload',
     'queue_job',
+    'render_dub',
   ]);
 });
 
@@ -847,4 +848,85 @@ test("get_project reports the page Graph returns for the project's token, never 
     JSON.parse(firstText(list as never)).map((p: { slug: string }) => p.slug),
     ['test-project', 'france-aujourdhui', 'vivere-in-italia'],
   );
+});
+
+test('render_dub: needs a picture lock, then queues the dub without touching the job; get_job lists dub media', async () => {
+  const deps = fakeDeps();
+  const client = await connectedClient(deps, ORG_ID);
+  const created = await client.callTool({
+    name: 'create_job',
+    arguments: { projectSlug: 'test-project', manifest: validManifest() },
+  });
+  const job = JSON.parse(firstText(created as never));
+
+  const refused = await client.callTool({
+    name: 'render_dub',
+    arguments: { id: job.id, lang: 'es' },
+  });
+  assert.equal(refused.isError, true);
+  assert.match(firstText(refused as never), /no picture lock/);
+
+  const dubs: unknown[] = [];
+  deps.dispatcher = {
+    dispatch: async () => {
+      throw new Error('a dub must not re-dispatch the job');
+    },
+    dispatchDub: async (p) => void dubs.push(p),
+  };
+  const row = (kind: string, url: string, metadata: Record<string, unknown>) => ({
+    kind,
+    url,
+    metadata,
+    created_at: '2026-12-21T10:00:00Z',
+  });
+  deps.createArtifactsRepo = () =>
+    ({
+      listForJob: async () => [
+        row('master-timings', 'https://r2/m.json', {}),
+        row('video', 'https://r2/yt.mp4', { outputId: 'yt' }),
+        row('audio-master', 'https://r2/yt.master-audio.m4a', { outputId: 'yt' }),
+        row('captions-srt', 'https://r2/yt.en.srt', { outputId: 'yt', language: 'en' }),
+        row('dub-audio', 'https://r2/dub-es.m4a', { lang: 'es' }),
+        row('dub-srt', 'https://r2/dub-es.srt', { lang: 'es' }),
+      ],
+    }) as never;
+
+  const bad = await client.callTool({
+    name: 'render_dub',
+    arguments: { id: job.id, lang: 'Spanish' },
+  });
+  assert.equal(bad.isError, true);
+
+  const ok = await client.callTool({
+    name: 'render_dub',
+    arguments: {
+      id: job.id,
+      lang: 'es',
+      tracks: { s1: 'https://drive.google.com/file/d/abc/view' },
+      scripts: { s1: 'Un dato sobre el pulpo.' },
+    },
+  });
+  assert.equal(ok.isError, undefined, firstText(ok as never));
+  assert.deepEqual(dubs, [
+    {
+      jobId: job.id,
+      lang: 'es',
+      tracks: { s1: 'https://drive.google.com/file/d/abc/view' },
+      scripts: { s1: 'Un dato sobre el pulpo.' },
+      trimSilence: undefined,
+    },
+  ]);
+  assert.equal((await deps.jobsRepo.getById(job.id))!.status, 'created');
+
+  const got = JSON.parse(
+    firstText((await client.callTool({ name: 'get_job', arguments: { id: job.id } })) as never),
+  );
+  assert.deepEqual(got.media.audio, [
+    { kind: 'master', outputId: 'yt', url: 'https://r2/yt.master-audio.m4a' },
+    { kind: 'dub', lang: 'es', url: 'https://r2/dub-es.m4a' },
+  ]);
+  assert.deepEqual(got.media.captions, [
+    { outputId: 'yt', lang: 'en', url: 'https://r2/yt.en.srt' },
+    { lang: 'es', url: 'https://r2/dub-es.srt' },
+  ]);
 });

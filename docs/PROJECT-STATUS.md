@@ -36,7 +36,7 @@
 | Track C — Claude Code layer        | 0%  | ⬜    | Per-package `CLAUDE.md`, rules, skills, agents, hooks                                                  |
 | Track A — Background music         | 38% | 🔄    | Layer 1 (local library) live; layer 2 (Freesound import) not started; layer 3 (AI) ⏸️ deferred         |
 | Track P — Policy File / asset refs | 86% | 🔄    | Policy File live end to end; v0.1.15 made case-file reels legible for 55+ viewers on phones            |
-| Track F — Football documentaries   | 50% | 🔄    | case-file for 8–11 min football docs + Shorts + dubs; see `docs/football-doc/PROGRESS-football-doc.md` |
+| Track F — Football documentaries   | 67% | 🔄    | case-file for 8–11 min football docs + Shorts + dubs; see `docs/football-doc/PROGRESS-football-doc.md` |
 
 **Milestones:** M0.5, M1, M4 done · M2, M3 partial · M5 not started · M0 superseded.
 

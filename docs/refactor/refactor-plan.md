@@ -514,7 +514,7 @@ How to use this section:
 | Track C — Claude Code layer        | 0%      | 0 / 0 / 8             |
 | Track A — Background music         | 38%     | 9 / 4 / 16            |
 | Track P — Policy File / asset refs | 86%     | 119 / 8 / 16          |
-| Track F — Football documentaries   | 50%     | 3 / 0 / 3             |
+| Track F — Football documentaries   | 67%     | 4 / 0 / 2             |
 | **Overall (weighted)**             | **84%** | **511 / 611**         |
 
 **2026-10-15:** overall drops 79% → 74% only because Track A (background music, 29 new items, ADR-002) was added — no existing item changed. Its layer 3 (A.4, AI generation) is deliberately deferred. Later the same day, A.1's engine side landed (library, picker, worker download, `ss music`), bringing Track A to 28% and overall to 76%. Then the loudness fix, the owner's "no mood → no music" call, the merge and a real production render with music: Track A 34%; then 38% once the owner ruled caption credits unnecessary.
@@ -1316,7 +1316,7 @@ Full tracker, decisions (D1–D10) and the corrections to the brief: `docs/footb
 - [x] **F.0 Schema contracts** (2026-12-21): manifest/project/timeline fields, strict `tacticalPitch` + `Scorebug` schema (`tactical.v1`), Track F checks at `create_job`, JSON schemas regenerated.
 - [x] **F.1 Four-layer audio in case-file** (2026-12-21): stem mixer (48 kHz, ducking, two-pass loudness + limiter), muted render + mux, clip shortfall check, per-project loudness tolerance.
 - [x] **F.2 Captions toggle, `.srt`, YouTube publisher** (2026-12-21): per-output burned captions, timed `.srt`, synthetic-media / paid-placement / category / caption upload.
-- [ ] **F.3 Supplied narration + locked dubs**: `shot.narration` (uploads, links, raw L16), picture lock, `ss render-dub` + MCP `render_dub`.
+- [x] **F.3 Supplied narration + locked dubs** (2026-12-21): `shot.narration` (uploads, links, raw L16), picture lock, `ss render-dub` + MCP `render_dub`.
 - [ ] **F.4 Remotion football kit**: palette + end screen, scorebug, lower third, AI badge, `TacticalPitch`, playbook Ken Burns presets (case-file and ffmpeg).
 - [ ] **F.5 Benchmark and rollout**: render env knobs, R2 multipart, Episode 0 locally, capped prod benchmark, project created, `v0.1.25`.
 
