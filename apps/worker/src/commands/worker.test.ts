@@ -6,6 +6,7 @@ import { NonRetryableError } from '@signal-studio/core/state';
 import { JobCancelledError } from './run-job.ts';
 import {
   handleJob,
+  deskSyncOnce,
   pingHealthcheckOnce,
   reapOnce,
   releaseDueOnce,
@@ -213,6 +214,20 @@ test('pingHealthcheckOnce: a failed ping is caught, not thrown', async () => {
       },
       createLogger({ level: 'error' }),
     ),
+  );
+});
+
+test('deskSyncOnce: runs the sync with the logger; a failed tick is caught', async () => {
+  const logger = createLogger({ level: 'error' });
+  let got: unknown;
+  await deskSyncOnce(async (l) => {
+    got = l;
+  }, logger);
+  assert.equal(got, logger);
+  await assert.doesNotReject(() =>
+    deskSyncOnce(async () => {
+      throw new Error('desk unreachable');
+    }, logger),
   );
 });
 

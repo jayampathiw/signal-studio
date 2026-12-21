@@ -68,6 +68,11 @@ import type { Logger } from '../logger.ts';
  * (Facebook's own reel scheduling is never used). Every `releaseIntervalMs` (default 60s,
  * and once at startup) `deps.releaseDuePublishes` moves the jobs whose time
  * has passed to `dispatched`, and this loop sends each one in publish mode.
+ *
+ * **News desk sync**: when `DESK_DATABASE_URL` is set, `deps.deskSync`
+ * (`ss desk-sync`'s own command) runs every `deskSyncIntervalMs` (default
+ * 1 h, and once at startup), so a reel's 24 h views snapshot lands within
+ * an hour of its 24 h mark.
  */
 
 export type RunMode = 'full' | 'publish';
@@ -87,6 +92,7 @@ export type WorkerOptions = {
   reapIntervalMs?: number;
   reapStaleAfterMs?: number;
   releaseIntervalMs?: number;
+  deskSyncIntervalMs?: number;
   shutdownTimeoutMs?: number;
 };
 
@@ -119,6 +125,8 @@ export type WorkerDeps = {
   // P4.3 — omitted entirely (not just no-op'd) when no Healthchecks.io
   // ping URL is configured; see this file's own header.
   pingHealthcheck?: () => Promise<void>;
+  // News desk post links + views snapshots; omitted without DESK_DATABASE_URL.
+  deskSync?: (logger: Logger) => Promise<unknown>;
   // P4.3 — omitted entirely when no Sentry DSN is configured, same
   // reasoning as `pingHealthcheck` above.
   reportError?: (err: unknown, context?: Record<string, unknown>) => void;
@@ -233,6 +241,20 @@ export async function pingHealthcheckOnce(
   }
 }
 
+// Exported for its own direct test coverage, same reasoning as `reapOnce`.
+export async function deskSyncOnce(
+  deskSync: NonNullable<WorkerDeps['deskSync']>,
+  logger: Logger,
+): Promise<void> {
+  try {
+    await deskSync(logger);
+  } catch (err) {
+    logger.error('desk sync tick failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export async function workerCommand(
   opts: WorkerOptions,
   deps: WorkerDeps,
@@ -246,6 +268,7 @@ export async function workerCommand(
   const reapIntervalMs = opts.reapIntervalMs ?? 60_000;
   const reapStaleAfterMs = opts.reapStaleAfterMs ?? 10 * 60_000;
   const releaseIntervalMs = opts.releaseIntervalMs ?? 60_000;
+  const deskSyncIntervalMs = opts.deskSyncIntervalMs ?? 60 * 60_000;
   const shutdownTimeoutMs = opts.shutdownTimeoutMs ?? 5 * 60_000;
   const onSignal =
     deps.onSignal ??
@@ -265,6 +288,9 @@ export async function workerCommand(
     : undefined;
   releaseTick?.();
   const releaseInterval = releaseTick ? setInterval(releaseTick, releaseIntervalMs) : undefined;
+  const deskSyncTick = deps.deskSync ? () => void deskSyncOnce(deps.deskSync!, logger) : undefined;
+  deskSyncTick?.();
+  const deskSyncInterval = deskSyncTick ? setInterval(deskSyncTick, deskSyncIntervalMs) : undefined;
   const healthcheckInterval = deps.pingHealthcheck
     ? setInterval(() => void pingHealthcheckOnce(deps.pingHealthcheck!, logger), reapIntervalMs)
     : undefined;
@@ -293,6 +319,7 @@ export async function workerCommand(
       clearInterval(reaperInterval);
       if (releaseInterval) clearInterval(releaseInterval);
       if (healthcheckInterval) clearInterval(healthcheckInterval);
+      if (deskSyncInterval) clearInterval(deskSyncInterval);
       boss
         .stop({ graceful: true, timeout: shutdownTimeoutMs })
         .then(() => logger.info('worker stopped gracefully'))

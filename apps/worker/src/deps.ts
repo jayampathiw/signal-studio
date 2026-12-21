@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createEngineClient } from '@signal-studio/db/client';
 import { ArtifactsRepo, JobsRepo, JobStagesRepo, ProjectsRepo } from '@signal-studio/db/repos';
 import { createFasterWhisperCaptionsProvider } from '@signal-studio/providers/captions-faster-whisper';
+import { createReelInsights } from '@signal-studio/providers/facebook-insights';
 import { createAnthropicProvider } from '@signal-studio/providers/llm-anthropic';
 import { getEngine } from '@signal-studio/render-core/engine';
 import { probeDuration } from '@signal-studio/render-ffmpeg/stills-render';
@@ -21,7 +22,7 @@ import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-st
 import '@signal-studio/render-remotion';
 import '@signal-studio/render-ffmpeg';
 
-import type { DeskSyncDeps } from './commands/desk-sync.ts';
+import { deskSyncCommand, type DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
 import type { MusicDeps } from './commands/music.ts';
@@ -42,6 +43,7 @@ import { createVisionCheck } from './qa-vision.ts';
 import { createErrorReporter } from './sentry.ts';
 import { createStorageProviderFor } from './storage.ts';
 import { createRealTts } from './tts.ts';
+import { createConfirmDeskMetrics } from './views.ts';
 
 /**
  * Real (non-test) dependency wiring for each command — kept in one file so
@@ -170,14 +172,24 @@ function realConfirmDeskPost() {
 }
 
 export function realDeskSyncDeps(): DeskSyncDeps {
-  const confirmDeskPost = realConfirmDeskPost();
-  if (!confirmDeskPost) throw new Error('desk-sync: DESK_DATABASE_URL is not set');
+  const url = process.env.DESK_DATABASE_URL;
+  if (!url) throw new Error('desk-sync: DESK_DATABASE_URL is not set');
+  const query = createDeskQuery(url);
   const client = createEngineClient();
   const jobsRepo = new JobsRepo(client);
+  const projectsRepo = new ProjectsRepo(client);
   return {
     listDelivered: () => jobsRepo.listByStatus('delivered'),
     createArtifactsRepo: (orgId: string) => new ArtifactsRepo(client, orgId),
-    confirmDeskPost,
+    confirmDeskPost: createConfirmDeskPost(query),
+    views: {
+      async facebookPageRef(job) {
+        const project = await projectsRepo.getById(job.project_id);
+        return project?.config.publishTargets.find((t) => t.platform === 'facebook')?.credentialRef;
+      },
+      reelInsights: createReelInsights(),
+      confirmDeskMetrics: createConfirmDeskMetrics(query),
+    },
   };
 }
 
@@ -318,6 +330,9 @@ export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
         }
       : undefined,
     reportError: createErrorReporter(process.env.SENTRY_DSN),
+    deskSync: process.env.DESK_DATABASE_URL
+      ? (logger) => deskSyncCommand({ days: 8 }, realDeskSyncDeps(), logger)
+      : undefined,
   };
 }
 

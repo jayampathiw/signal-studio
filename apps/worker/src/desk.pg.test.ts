@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import pg from 'pg';
 
 import { createConfirmDeskPost, createDeskQuery } from './desk.ts';
+import { createConfirmDeskMetrics } from './views.ts';
 
 /**
  * Applies the real desk migration to a throwaway Postgres (a superuser URL in
@@ -95,12 +96,39 @@ test('engine_writer: links a post on its own shortlist row', { skip: !adminUrl }
 });
 
 test('engine_writer: writes the metric columns', { skip: !adminUrl }, async () => {
-  const res = await asWriter(
-    `update public.shortlist set views_24h = 10, views_7d = 20, plays = 30, avg_watch_time_s = 4.5,
-       reactions = 1, comments = 2, shares = 3, metrics_updated_at = now()
-     where signal_job_id = 'job-1'`,
+  const confirm = createConfirmDeskMetrics(createDeskQuery(writerUrl));
+  const metrics = {
+    views24h: 300,
+    views7d: null,
+    plays: 282,
+    avgWatchTimeS: 3.909,
+    reactions: 5,
+    comments: 1,
+    shares: 0,
+    metricsUpdatedAt: '2026-12-10T08:00:00Z',
+  };
+
+  assert.equal(await confirm('job-1', metrics), 'updated');
+  assert.equal(await confirm('job-without-row', metrics), 'no-row');
+
+  const { rows } = await admin.query(
+    `select views_24h, views_7d, plays, avg_watch_time_s, reactions, comments, shares,
+       metrics_updated_at from public.shortlist where id = $1`,
+    [LINKED],
   );
-  assert.equal(res.rowCount, 1);
+  assert.deepEqual(
+    { ...rows[0], metrics_updated_at: rows[0].metrics_updated_at.toISOString() },
+    {
+      views_24h: 300,
+      views_7d: null,
+      plays: 282,
+      avg_watch_time_s: '3.91',
+      reactions: 5,
+      comments: 1,
+      shares: 0,
+      metrics_updated_at: '2026-12-10T08:00:00.000Z',
+    },
+  );
 });
 
 test('engine_writer: cannot read other columns or tables', { skip: !adminUrl }, async () => {
