@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { mkdirSync, copyFileSync, renameSync, rmSync, readdirSync } from 'fs';
+import { mkdirSync, copyFileSync, renameSync, rmSync, readdirSync, writeFileSync } from 'fs';
 import { join, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
@@ -72,11 +72,10 @@ const remotionEngine = {
       signal?.throwIfAborted();
       const { cancelSignal, cancel } = makeCancelSignal();
       signal?.addEventListener('abort', () => cancel(), { once: true });
-      await renderMedia({
+      const options = {
         composition,
         serveUrl: bundled,
-        codec: 'h264',
-        outputLocation: picturePath,
+        codec: 'h264' as const,
         inputProps,
         cancelSignal,
         muted: timeline.muted === true,
@@ -84,9 +83,28 @@ const remotionEngine = {
         // preset. Concurrency (+9%) and OffthreadVideo threads/cache (+11%,
         // 1 GB) weren't worth their memory; nearly all the time is Chrome
         // pulling full-size frames out of the clip.
-        x264Preset: 'veryfast',
+        x264Preset: 'veryfast' as const,
         ...renderTuning(process.env),
-      });
+      };
+      // Track F: a long muted picture (an episode whose audio is mixed
+      // separately) renders in chunks of REMOTION_CHUNK_FRAMES, joined
+      // without re-encoding, so memory and temp disk stay bounded by a chunk
+      // rather than the episode. Pictures with their own audio never chunk.
+      const ranges =
+        timeline.muted === true
+          ? chunkRanges(composition.durationInFrames, Number(process.env.REMOTION_CHUNK_FRAMES))
+          : [];
+      if (ranges.length > 1) {
+        const parts: string[] = [];
+        for (const [i, frameRange] of ranges.entries()) {
+          const part = join(outputDir, `${timeline.contentId}.part${i}.mp4`);
+          await renderMedia({ ...options, frameRange, outputLocation: part });
+          parts.push(part);
+        }
+        await concatParts(parts, picturePath, signal);
+      } else {
+        await renderMedia({ ...options, outputLocation: picturePath });
+      }
       if (timeline.audioMix) {
         await mixAndMux(
           timeline,
@@ -170,6 +188,33 @@ async function mixAndMux(
   });
   await muxAudio(picturePath, masterPath, outputPath, signal);
   rmSync(picturePath, { force: true });
+}
+
+// [first, last] frame ranges of at most `size` frames; one range (no
+// chunking) when `size` is unset or covers the whole video.
+export function chunkRanges(total: number, size: number): Array<[number, number]> {
+  if (!(size > 0) || total <= size) return [[0, total - 1]];
+  const ranges: Array<[number, number]> = [];
+  for (let start = 0; start < total; start += size) {
+    ranges.push([start, Math.min(total, start + size) - 1]);
+  }
+  return ranges;
+}
+
+// Joins same-codec chunks with ffmpeg's concat demuxer (stream copy).
+async function concatParts(parts: string[], outPath: string, signal?: AbortSignal) {
+  const list = `${outPath}.parts.txt`;
+  writeFileSync(list, parts.map((p) => `file '${p}'`).join('\n'));
+  try {
+    await execFileAsync(
+      'ffmpeg',
+      ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', outPath],
+      { signal },
+    );
+  } finally {
+    rmSync(list, { force: true });
+    for (const p of parts) rmSync(p, { force: true });
+  }
 }
 
 // The same final pass as render-ffmpeg's: the whole mix (clips' own sound,
