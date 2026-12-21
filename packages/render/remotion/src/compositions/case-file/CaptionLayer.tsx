@@ -3,7 +3,7 @@ import type { CaptionWord } from '@signal-studio/types/timeline';
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 
 import { CAPTION_TOP_CARD, CAPTION_TOP_DOCUMENT } from './layout';
-import { PALETTE } from './palette';
+import { usePalette } from './palette-context';
 
 const { fontFamily } = loadFont();
 
@@ -67,6 +67,7 @@ function wrapLines(words: Word[], charsPerLine: number): number[][] {
 // and a landscape post has no platform chrome to clear.
 
 export const CaptionLayer: React.FC<Props> = ({ text, words, plate = false }) => {
+  const palette = usePalette();
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   if (!text) return null;
@@ -156,7 +157,7 @@ export const CaptionLayer: React.FC<Props> = ({ text, words, plate = false }) =>
           style={
             plate
               ? {
-                  background: PALETTE.background,
+                  background: palette.background,
                   borderRadius: 16,
                   padding: '12px 28px',
                   boxShadow: '0 4px 18px rgba(0,0,0,0.45)',
@@ -182,8 +183,8 @@ export const CaptionLayer: React.FC<Props> = ({ text, words, plate = false }) =>
                   <span
                     style={{
                       display: 'inline-block',
-                      color: i === activeIndex ? PALETTE.background : PALETTE.paper,
-                      background: i === activeIndex ? PALETTE.highlight : 'transparent',
+                      color: i === activeIndex ? palette.background : palette.paper,
+                      background: i === activeIndex ? palette.highlight : 'transparent',
                       boxShadow: i === activeIndex ? '0 2px 10px rgba(0,0,0,0.55)' : 'none',
                       textShadow: i === activeIndex ? 'none' : STROKE,
                       borderRadius: 6,

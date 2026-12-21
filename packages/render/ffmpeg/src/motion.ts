@@ -13,6 +13,8 @@
 // at 1.0 → static frames) — this is also why this package's own pre-P3.1
 // `kenburns.js` stub (now replaced) is wrong to use zoompan.
 
+import { motionZoomExpr } from '@signal-studio/core/motion';
+
 import { drawtextText } from './drawtext.ts';
 import { BEBAS_FONT } from './fonts.ts';
 import { resolvePlacement } from './placement.ts';
@@ -122,21 +124,24 @@ export function buildMotionFilter(opts: {
       zpFilter = `scale=${fW}:${fH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${fW}:${fH}:(ow-iw)/2:(oh-ih)/2:color=black`;
       break;
     }
+    // Track F (D6): the longform playbook's eased presets (packages/core
+    // motion.ts) — push ≤ 1.15, pull from 1.15, micro-push 1.06, a smash to
+    // 1.30 in 1.5 s — instead of the old linear 1.22 / 1.12 / 1.40.
     case 'push':
     case 'parallax': {
-      zpFilter = zoomChain(`1+0.22*min(t\\,${T})/${T}`, fW, fH, cropX);
+      zpFilter = zoomChain(motionZoomExpr('push', durationSec), fW, fH, cropX);
       break;
     }
     case 'micro_push': {
-      zpFilter = zoomChain(`1+0.12*min(t\\,${T})/${T}`, fW, fH, cropX);
+      zpFilter = zoomChain(motionZoomExpr('micro_push', durationSec), fW, fH, cropX);
       break;
     }
     case 'pull': {
-      zpFilter = zoomChain(`1.22-0.22*min(t\\,${T})/${T}`, fW, fH, cropX);
+      zpFilter = zoomChain(motionZoomExpr('pull', durationSec), fW, fH, cropX);
       break;
     }
     case 'smash': {
-      zpFilter = zoomChain(`1+0.40*min(t\\,${T})/${T}`, fW, fH, cropX);
+      zpFilter = zoomChain(motionZoomExpr('smash', durationSec), fW, fH, cropX);
       break;
     }
     case 'pan_lr': {

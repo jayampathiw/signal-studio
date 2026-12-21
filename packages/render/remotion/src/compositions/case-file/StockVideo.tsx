@@ -1,6 +1,6 @@
 import { AbsoluteFill, Freeze, OffthreadVideo, useCurrentFrame, useVideoConfig } from 'remotion';
 
-import { PALETTE } from './palette';
+import { usePalette } from './palette-context';
 import { resolveAsset } from '../resolve-asset';
 
 type Props = {
@@ -19,6 +19,7 @@ type Props = {
 // format is actually used elsewhere (unobtrusive background motion, not evidence to
 // study). Muted — narration audio is a separate <Audio> track in the parent scene.
 export const StockVideo: React.FC<Props> = ({ videoUrl, holdFromSec, children }) => {
+  const palette = usePalette();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const lastFrame =
@@ -31,7 +32,7 @@ export const StockVideo: React.FC<Props> = ({ videoUrl, holdFromSec, children })
     />
   );
   return (
-    <AbsoluteFill style={{ backgroundColor: PALETTE.background, overflow: 'hidden' }}>
+    <AbsoluteFill style={{ backgroundColor: palette.background, overflow: 'hidden' }}>
       {lastFrame !== undefined && frame > lastFrame ? (
         <Freeze frame={lastFrame}>{video}</Freeze>
       ) : (

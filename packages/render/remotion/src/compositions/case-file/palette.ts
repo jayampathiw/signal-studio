@@ -14,3 +14,29 @@ export const PALETTE = {
 } as const;
 
 export const TAGLINE = 'WHERE THE FINE PRINT GETS READ.';
+
+// Track F — the `football-archive` documentary skin: deep slate and crisp
+// off-white with turf, amber and signal-red accents (no muddy sepia). Same
+// keys as PALETTE so every case-file component can take either; the folder
+// tans only appear on the default outro.
+export const FOOTBALL_ARCHIVE_PALETTE = {
+  background: '#0D1117',
+  backgroundShadow: '#161B22',
+  highlight: '#F59E0B',
+  bodyLine: '#30363D',
+  folderTanTop: '#30363D',
+  folderTanBottom: '#21262D',
+  paper: '#F4F6F8',
+  taglineGold: '#1DB954',
+  supportingText: '#8B949E',
+  turf: '#1DB954',
+  signal: '#E63946',
+} as const;
+
+export type Palette = { [K in keyof typeof PALETTE]: string } & { turf?: string; signal?: string };
+
+export type Skin = 'default' | 'football-archive';
+
+export function getPalette(skin?: Skin | null): Palette {
+  return skin === 'football-archive' ? FOOTBALL_ARCHIVE_PALETTE : PALETTE;
+}

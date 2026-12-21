@@ -17,11 +17,74 @@ import {
   type CompilationProps,
 } from './compositions/compilation/Compilation';
 import { NewsCard } from './compositions/NewsCard';
+import {
+  TacticalPitchClip,
+  type TacticalPitchClipProps,
+} from './compositions/tactical/TacticalPitchClip';
+
+// Track F: a standalone tactical clip (16:9 and 9:16), length from its props.
+const tacticalMetadata = async ({ props }: { props: Record<string, unknown> }) => ({
+  durationInFrames: Math.max(
+    1,
+    Math.round(((props as TacticalPitchClipProps).durationSecs ?? 5) * 30),
+  ),
+});
+const TACTICAL_SAMPLE: TacticalPitchClipProps = {
+  durationSecs: 3,
+  payload: {
+    kind: 'tacticalPitch',
+    orientation: 'auto',
+    teams: {
+      home: { color: '#C8102E', textColor: '#FFFFFF' },
+      away: { color: '#111111', textColor: '#FFFFFF' },
+    },
+    players: [
+      {
+        id: 'p8',
+        team: 'home',
+        number: 8,
+        label: 'Gerrard',
+        path: [
+          [0, 60, 30],
+          [2.5, 88, 36],
+        ],
+      },
+    ],
+    ball: {
+      path: [
+        [0, 55, 20],
+        [1.2, 80, 34],
+        [2.5, 99, 34],
+      ],
+    },
+    arrows: [{ from: [70, 20], to: [88, 34], at: 1, drawSec: 0.6, style: 'pass' }],
+    zones: [],
+    labels: [],
+  },
+};
 
 // Register all Remotion compositions here.
 // Each composition corresponds to one content format / template.
 export const RemotionRoot: React.FC = () => (
   <>
+    <Composition
+      id="TacticalPitch"
+      component={TacticalPitchClip}
+      fps={30}
+      width={1920}
+      height={1080}
+      calculateMetadata={tacticalMetadata}
+      defaultProps={TACTICAL_SAMPLE}
+    />
+    <Composition
+      id="TacticalPitchVertical"
+      component={TacticalPitchClip}
+      fps={30}
+      width={1080}
+      height={1920}
+      calculateMetadata={tacticalMetadata}
+      defaultProps={TACTICAL_SAMPLE}
+    />
     <Composition
       id="NewsCard"
       component={NewsCard}

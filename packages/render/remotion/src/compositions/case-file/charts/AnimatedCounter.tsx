@@ -2,7 +2,7 @@ import { loadFont as loadCourierPrime } from '@remotion/google-fonts/CourierPrim
 import { loadFont as loadPTSerif } from '@remotion/google-fonts/PTSerif';
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 
-import { PALETTE } from '../palette';
+import { usePalette } from '../palette-context';
 import { formatCount } from './format-number';
 
 const { fontFamily: serifFont } = loadPTSerif();
@@ -26,6 +26,7 @@ export const AnimatedCounter: React.FC<{
   scale?: number;
   opening?: boolean;
 }> = ({ visual, scale = 1, opening = false }) => {
+  const palette = usePalette();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const countFrames = 1.5 * fps;
@@ -51,7 +52,7 @@ export const AnimatedCounter: React.FC<{
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: PALETTE.background,
+        backgroundColor: palette.background,
         justifyContent: 'center',
         alignItems: 'center',
         opacity,
@@ -62,7 +63,7 @@ export const AnimatedCounter: React.FC<{
           fontFamily: serifFont,
           fontWeight: 700,
           fontSize: 260 * finalScale,
-          color: PALETTE.highlight,
+          color: palette.highlight,
           margin: 0,
           lineHeight: 1,
         }}
@@ -78,7 +79,7 @@ export const AnimatedCounter: React.FC<{
             fontWeight: 700,
             fontSize: 52,
             lineHeight: 1.3,
-            color: PALETTE.paper,
+            color: palette.paper,
             marginTop: 28,
             textAlign: 'center',
             textWrap: 'balance',

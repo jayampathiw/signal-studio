@@ -202,6 +202,8 @@ export default remotionEngine;
 function resolveComposition(timeline: Timeline): string {
   if (timeline.template === 'case-file')
     return timeline.aspectRatio === '9:16' ? 'CaseFileVertical' : 'CaseFile';
+  if (timeline.template === 'tactical-pitch')
+    return timeline.aspectRatio === '9:16' ? 'TacticalPitchVertical' : 'TacticalPitch';
   if (timeline.template === 'clips-overlay') return 'ClipsOverlay';
   if (timeline.template === 'compilation') return 'Compilation';
   if (timeline.template === 'news-card') return 'NewsCard';
@@ -272,6 +274,9 @@ function timelineToProps(
     return {
       caseMeta: timeline.caseMeta ?? null,
       burnCaptions: timeline.burnCaptions !== false,
+      skin: timeline.skin ?? null,
+      wordmark: timeline.wordmark ?? null,
+      endScreenSecs: timeline.endScreenSecs ?? null,
       watermarkUrl: toAssetRef(timeline.watermark?.path, assetRefs),
       scenes: timeline.scenes.map((scene) => ({
         id: scene.id,
@@ -287,8 +292,18 @@ function timelineToProps(
         narrationUrl: toAssetRef(scene.narrationPath, assetRefs),
         overlay: scene.overlay ?? null,
         sourceDurationSec: scene.sourceDurationSec ?? null,
+        aiLabel: scene.aiLabel ?? null,
+        scorebug: scene.scorebug ?? null,
+        lowerThird: scene.lowerThird ?? null,
+        motion: scene.motion ?? null,
       })),
     };
+  }
+
+  // Track F: one tactical diagram on its own — the timeline's first scene's
+  // `visual` is the payload.
+  if (timeline.template === 'tactical-pitch') {
+    return { payload: timeline.scenes[0]?.visual, durationSecs: timeline.scenes[0]?.durationSecs };
   }
 
   if (timeline.template === 'clips-overlay') {

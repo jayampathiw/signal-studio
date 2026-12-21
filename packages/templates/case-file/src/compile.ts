@@ -93,6 +93,11 @@ export type CaseFileSceneInput = {
   // The text of the scene's first `source.highlight` quote, when known — only
   // read for the opening scene's one-short-line rule.
   openingQuote?: string;
+  // Track F: pinned overlays and a still's Ken Burns preset.
+  aiLabel?: string;
+  scorebug?: Record<string, unknown>;
+  lowerThird?: { title: string; subtitle?: string; fromSec?: number; toSec?: number };
+  motion?: 'push' | 'pull' | 'micro_push' | 'smash' | 'none';
 };
 
 export type CaseFileCompileParams = {
@@ -136,6 +141,11 @@ export type CaseFileCompileParams = {
   // Track F picture lock: a scene's length from the master render, used
   // instead of its narration's (dubs are cut against these lengths).
   lockedDurationSec?: (sceneId: string) => number | undefined;
+  // Track F: the documentary skin, its outro wordmark, and the 16:9 end
+  // screen's length (seconds of clean zones at the end).
+  skin?: 'default' | 'football-archive';
+  wordmark?: string;
+  endScreenSecs?: number;
 };
 
 export class CaseFileCompileError extends Error {}
@@ -292,6 +302,10 @@ export function compile(params: CaseFileCompileParams): TimelineT {
       sourceMuted: false,
       sceneType: 'shot',
       startSec,
+      ...(scene.aiLabel ? { aiLabel: scene.aiLabel } : {}),
+      ...(scene.scorebug ? { scorebug: scene.scorebug } : {}),
+      ...(scene.lowerThird ? { lowerThird: scene.lowerThird } : {}),
+      ...(scene.motion ? { motion: scene.motion } : {}),
       ...(sourceDurationSec !== undefined ? { sourceDurationSec } : {}),
     };
   });
@@ -317,6 +331,9 @@ export function compile(params: CaseFileCompileParams): TimelineT {
         }
       : undefined,
     ...(params.burnCaptions === false ? { burnCaptions: false } : {}),
+    ...(params.skin ? { skin: params.skin } : {}),
+    ...(params.wordmark ? { wordmark: params.wordmark } : {}),
+    ...(params.endScreenSecs ? { endScreenSecs: params.endScreenSecs } : {}),
     ...(audioMix
       ? {
           muted: true,

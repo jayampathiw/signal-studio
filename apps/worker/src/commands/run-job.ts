@@ -605,6 +605,10 @@ function firstQuote(shot: ManifestT['shots'][number]): string | undefined {
 // Track F defaults: SFX sit 14 dB down (as the legacy mixer had them); a
 // music bed with no gain of its own is levelled to the manifest's bed_lufs.
 const SFX_GAIN_DB = -14;
+// Track F: a shot with `ai_label: true` shows this; the end screen's default
+// length on a 16:9 football episode.
+const AI_LABEL = 'AI Illustration';
+const DEFAULT_END_SCREEN_SECS = 18;
 
 type EpisodeAudio = Pick<
   CaseFileCompileParams,
@@ -853,6 +857,10 @@ const caseFileHandler: TemplateHandler = {
       waveformOverlay: shot.waveformOverlay,
       overlayText: shot.overlay_text,
       openingQuote: firstQuote(shot),
+      aiLabel: shot.ai_label === true ? AI_LABEL : shot.ai_label || undefined,
+      scorebug: shot.scorebug,
+      lowerThird: shot.lower_third,
+      motion: shot.motion,
     }));
 
     const { musicSources, ...episodeAudio } = (await resolveEpisodeAudio(ctx)) ?? {
@@ -894,6 +902,12 @@ const caseFileHandler: TemplateHandler = {
         clipDurationSec: (sceneId) => clipSecs[sceneId],
         clipEndBehavior: caseConfig.clipEndBehavior,
         lockedDurationSec: locked && ((sceneId) => locked[sceneId]),
+        skin: caseConfig.skin,
+        wordmark: ctx.project.displayName,
+        endScreenSecs:
+          caseConfig.skin === 'football-archive' && caseConfig.aspectRatio === '16:9'
+            ? (caseConfig.endScreenSecs ?? DEFAULT_END_SCREEN_SECS)
+            : undefined,
         onWarning: (message) => ctx.logger.warn(`case-file: ${message}`, { outputId }),
       });
     }
