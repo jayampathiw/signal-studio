@@ -17,6 +17,8 @@ import { createReelInsights } from '@signal-studio/providers/facebook-insights';
 import { checkFacebookPage } from '@signal-studio/providers/facebook-page';
 import { createAnthropicProvider } from '@signal-studio/providers/llm-anthropic';
 import { getEngine } from '@signal-studio/render-core/engine';
+import { fetchKitFiles } from '@signal-studio/render-ffmpeg/audio-mix';
+import { measureLoudness } from '@signal-studio/render-ffmpeg/episode-mix';
 import { probeDuration } from '@signal-studio/render-ffmpeg/stills-render';
 import { renderCarouselStills } from '@signal-studio/render-remotion/render-stills';
 import { compile as compileCarousel } from '@signal-studio/template-carousel/compile';
@@ -182,6 +184,8 @@ export function realRunJobDeps(): RunJobDeps {
     visionCheck: (localPath: string) => createVisionCheck(createAnthropicProvider())(localPath),
     confirmDeskPost: realConfirmDeskPost(),
     alertJobFailed: realAlertJobFailed(),
+    fetchKitFiles,
+    measureLufs: async (file: string) => Number((await measureLoudness(file, -14, -1)).input_i),
   };
 }
 

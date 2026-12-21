@@ -34,6 +34,16 @@ import type {
 // ported unchanged from assemble-case.mjs.
 const TAIL_PADDING_SECS = 0.5;
 
+// CaseFile.tsx's frame rate: scenes start on whole frames, so each scene's
+// `startSec` (the clock the episode audio and .srt are placed on) is the sum
+// of the frame-rounded lengths before it, exactly as the composition lays
+// them out.
+export const CASE_FILE_FPS = 30;
+
+// A clip may end this much before its scene without comment; beyond it the
+// scene holds the clip's last frame (or fails, with clipEndBehavior 'error').
+export const CLIP_SHORTFALL_TOLERANCE_SECS = 0.5;
+
 // Shot 1's title (`overlay_text`) — large type for a 55+ audience on phones,
 // so it's short and only on screen for the opening seconds.
 const TITLE_MAX_WORDS = 7;
@@ -107,6 +117,19 @@ export type CaseFileCompileParams = {
   transcribedWords: (sceneId: string) => CaptionWord[] | null;
   watermarkPath?: string;
   watermarkOpacity?: number;
+  // Track F — episode audio (football documentaries). Any of these turns on
+  // the mixed path: the picture renders muted and render-remotion mixes
+  // narration, music, ambience and SFX into one master track.
+  musicSegments?: Array<{ fromSceneId: string; toSceneId: string; path: string; gainDb: number }>;
+  ambience?: { path: string; gainDb: number };
+  // SFX cues of a scene, `atSec` from the scene's start.
+  sfxForScene?: (sceneId: string) => Array<{ path: string; atSec: number; gainDb: number }>;
+  // Loudness the master track is brought to (the project's QA targets).
+  loudness?: { targetLufs: number; maxTruePeakDb: number };
+  // Measured length of a scene's video clip, for the shortfall check.
+  clipDurationSec?: (sceneId: string) => number | undefined;
+  clipEndBehavior?: 'freeze' | 'error';
+  onWarning?: (message: string) => void;
 };
 
 export class CaseFileCompileError extends Error {}
@@ -205,6 +228,7 @@ export function compile(params: CaseFileCompileParams): TimelineT {
   }
   validateScenes(params);
 
+  let startFrame = 0;
   const scenes: TimelineSceneT[] = params.scenes.map((scene) => {
     const narrationPath = params.findNarrationPath(scene.id);
     const hasNarration = narrationPath != null;
@@ -212,6 +236,10 @@ export function compile(params: CaseFileCompileParams): TimelineT {
     const durationSecs = hasNarration
       ? voDur + TAIL_PADDING_SECS + (scene.holdExtraSecs ?? 0)
       : (scene.durationSecs ?? 3);
+
+    const startSec = startFrame / CASE_FILE_FPS;
+    startFrame += Math.max(1, Math.round(durationSecs * CASE_FILE_FPS));
+    const sourceDurationSec = checkClipLength(params, scene, durationSecs);
 
     const words = hasNarration ? params.transcribedWords(scene.id) : null;
     const captionText = words?.length ? words.map((w) => w.text).join(' ') : scene.captionText;
@@ -250,8 +278,11 @@ export function compile(params: CaseFileCompileParams): TimelineT {
       trimInSec: 0,
       sourceMuted: false,
       sceneType: 'shot',
+      startSec,
+      ...(sourceDurationSec !== undefined ? { sourceDurationSec } : {}),
     };
   });
+  const audioMix = buildAudioMix(params, scenes);
 
   return {
     contentId: params.contentId,
@@ -272,5 +303,72 @@ export function compile(params: CaseFileCompileParams): TimelineT {
           opacity: params.watermarkOpacity ?? 0.9,
         }
       : undefined,
+    ...(audioMix
+      ? {
+          muted: true,
+          audioMix,
+          loudnorm: params.loudness ?? { targetLufs: -14, maxTruePeakDb: -1 },
+        }
+      : {}),
   };
+}
+
+function isClip(path: string | undefined): boolean {
+  return !!path && /\.(mp4|mov|webm|m4v)$/i.test(path);
+}
+
+// A clip shorter than its narrated scene would otherwise leave the end of the
+// scene blank. Returns the clip length when the scene must hold its last frame.
+function checkClipLength(
+  params: CaseFileCompileParams,
+  scene: CaseFileSceneInput,
+  durationSecs: number,
+): number | undefined {
+  if (!isClip(scene.imagePath) || !params.clipDurationSec) return undefined;
+  const clipSecs = params.clipDurationSec(scene.id);
+  if (clipSecs === undefined || clipSecs >= durationSecs) return undefined;
+  const short = durationSecs - clipSecs;
+  const message = `shot "${scene.id}": clip is ${clipSecs.toFixed(2)}s but the scene runs ${durationSecs.toFixed(2)}s (${short.toFixed(2)}s short)`;
+  if (short > CLIP_SHORTFALL_TOLERANCE_SECS && params.clipEndBehavior === 'error') {
+    throw new CaseFileCompileError(
+      `${params.caseId}: ${message} — use a longer clip or trim the narration`,
+    );
+  }
+  params.onWarning?.(
+    short > CLIP_SHORTFALL_TOLERANCE_SECS ? `${message}; holding its last frame` : message,
+  );
+  return clipSecs;
+}
+
+function buildAudioMix(
+  params: CaseFileCompileParams,
+  scenes: TimelineSceneT[],
+): TimelineT['audioMix'] {
+  const sfx = params.scenes.flatMap((scene, i) =>
+    (params.sfxForScene?.(scene.id) ?? []).map((cue) => ({
+      path: cue.path,
+      atSec: scenes[i].startSec! + cue.atSec,
+      gainDb: cue.gainDb,
+    })),
+  );
+  if (!params.musicSegments?.length && !params.ambience && sfx.length === 0) return undefined;
+
+  const index = new Map(scenes.map((s, i) => [s.id, i]));
+  const sceneEnd = (i: number) => scenes[i].startSec! + scenes[i].durationSecs;
+  const segments = (params.musicSegments ?? []).map((seg) => {
+    const from = index.get(seg.fromSceneId);
+    const to = index.get(seg.toSceneId);
+    if (from === undefined || to === undefined || to < from) {
+      throw new CaseFileCompileError(
+        `${params.caseId}: music segment ${seg.fromSceneId}..${seg.toSceneId} doesn't match the shots`,
+      );
+    }
+    return {
+      fromSec: scenes[from].startSec!,
+      toSec: sceneEnd(to),
+      path: seg.path,
+      gainDb: seg.gainDb,
+    };
+  });
+  return { segments, ambience: params.ambience, sfx };
 }

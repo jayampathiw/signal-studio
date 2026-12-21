@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -262,6 +263,10 @@ export type RunJobDeps = {
   // Telegram alert for a failed job (news step 1.5). Only set when
   // TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are.
   alertJobFailed?: (job: JobRow, failure: FailedPayload) => Promise<void>;
+  // Track F (case-file episode audio): audio-kit files by key, and a file's
+  // integrated loudness (to level music beds). Real ones in deps.ts.
+  fetchKitFiles?: (keys: string[], workDir: string) => Promise<Record<string, string>>;
+  measureLufs?: (localPath: string) => Promise<number>;
 };
 
 // Minimal legal path from wherever a job currently sits to `running`, per
@@ -406,20 +411,25 @@ export type TemplateHandler = {
 // Track A (ADR-002) — shared by the two templates that take a music bed
 // from the job. A track must be allowed on every platform the job lands on:
 // its rendered outputs and its publish targets.
+// Every platform the job lands on: its rendered outputs and publish targets.
+function jobPlatforms(ctx: TemplateHandlerCtx): string[] {
+  const platforms = new Set<string>(ctx.job.manifest.publish);
+  for (const outputId of ctx.resolvedJob.outputs) {
+    const platform = OUTPUT_TO_PLATFORM[outputId];
+    if (platform) platforms.add(platform);
+  }
+  return [...platforms];
+}
+
 async function resolveJobMusic(
   ctx: TemplateHandlerCtx,
   shotDurations: Record<string, number>,
 ): Promise<{ path: string; gainDb?: number } | undefined> {
-  const { job, project, resolvedJob, tmpDir, storage, fetchFn, deps, logger } = ctx;
-  const platforms = new Set<string>(job.manifest.publish);
-  for (const outputId of resolvedJob.outputs) {
-    const platform = OUTPUT_TO_PLATFORM[outputId];
-    if (platform) platforms.add(platform);
-  }
+  const { job, project, tmpDir, storage, fetchFn, deps, logger } = ctx;
   const music = await resolveMusicBed({
     jobId: job.id,
     manifest: job.manifest,
-    platforms: [...platforms],
+    platforms: jobPlatforms(ctx),
     // `project` is the raw DB config, never parsed — a project created
     // without a `brand` block has no `musicBeds` default to fall back on.
     allowedIds: project.brand?.musicBeds ?? [],
@@ -566,6 +576,132 @@ function firstQuote(shot: ManifestT['shots'][number]): string | undefined {
   return typeof h === 'string' ? h : h?.text;
 }
 
+// Track F defaults: SFX sit 14 dB down (as the legacy mixer had them); a
+// music bed with no gain of its own is levelled to the manifest's bed_lufs.
+const SFX_GAIN_DB = -14;
+
+type EpisodeAudio = Pick<
+  CaseFileCompileParams,
+  'musicSegments' | 'ambience' | 'sfxForScene' | 'loudness'
+>;
+
+// A case-file job takes the mixed path only when it asks for chapter music,
+// ambience or SFX. A plain `audio.music` mood stays ignored on case-file
+// (as before), so existing Policy File jobs render exactly as they did.
+async function resolveEpisodeAudio(ctx: TemplateHandlerCtx): Promise<EpisodeAudio | undefined> {
+  const { job, project, tmpDir, deps, logger } = ctx;
+  const { audio, shots } = job.manifest;
+  const segments = audio.music.segments ?? [];
+  const sfxShots = shots.filter((s) => s.sfx?.length);
+  if (segments.length === 0 && !audio.ambience && sfxShots.length === 0) return undefined;
+  if (!deps.fetchKitFiles || !deps.measureLufs) {
+    throw new Error('run-job: case-file episode audio needs fetchKitFiles and measureLufs');
+  }
+
+  const kitDir = path.join(tmpDir, 'audio-kit');
+  await mkdir(kitDir, { recursive: true });
+  const kit = await deps.fetchKitFiles(
+    [
+      ...segments.flatMap((s) => (s.kit ? [s.kit] : [])),
+      ...(audio.ambience ? [audio.ambience.key] : []),
+      ...sfxShots.flatMap((s) => s.sfx!.map((cue) => cue.key)),
+    ],
+    kitDir,
+  );
+
+  const bedLufs = audio.music.bed_lufs;
+  const levelled = async (file: string) => Math.min(bedLufs - (await deps.measureLufs!(file)), 6);
+  const musicSegments: NonNullable<EpisodeAudio['musicSegments']> = [];
+  for (const [i, seg] of segments.entries()) {
+    let file: string | undefined;
+    let gainDb = seg.gain_db;
+    if (seg.kit) {
+      file = kit[seg.kit];
+    } else if (seg.file && /^https?:\/\//i.test(seg.file)) {
+      file = path.join(tmpDir, 'music', `segment-${i}${path.extname(new URL(seg.file).pathname)}`);
+      await mkdir(path.dirname(file), { recursive: true });
+      const res = await (ctx.fetchFn ?? fetch)(seg.file);
+      if (!res.ok)
+        throw new NonRetryableError(`music segment ${i + 1}: ${seg.file} → HTTP ${res.status}`);
+      await writeFile(file, Buffer.from(await res.arrayBuffer()));
+    } else {
+      // A library track, by mood or id; levelled by resolveMusicBed itself.
+      const picked = await resolveMusicBed({
+        jobId: `${job.id}:segment-${i}`,
+        manifest: {
+          ...job.manifest,
+          audio: {
+            ...audio,
+            music: { ...audio.music, mode: 'auto', mood: seg.mood, file: seg.file },
+          },
+        },
+        platforms: jobPlatforms(ctx),
+        allowedIds: project.brand?.musicBeds ?? [],
+        storage: ctx.storage,
+        fetchFn: ctx.fetchFn,
+        tmpDir,
+        artifactsRepo: deps.createArtifactsRepo(job.org_id),
+        logger,
+        excerptSecs: 120,
+      });
+      if (!picked) {
+        throw new NonRetryableError(
+          `music segment ${i + 1} (${seg.fromShotId}..${seg.toShotId}): no library track for ${seg.mood ? `mood "${seg.mood}"` : `"${seg.file}"`}`,
+        );
+      }
+      file = picked.path;
+      gainDb ??= picked.gainDb;
+    }
+    gainDb ??= await levelled(file!);
+    musicSegments.push({
+      fromSceneId: seg.fromShotId,
+      toSceneId: seg.toShotId,
+      path: file!,
+      gainDb,
+    });
+  }
+
+  const sfxByShot = new Map(
+    sfxShots.map((s) => [
+      s.id,
+      s.sfx!.map((cue) => ({
+        path: kit[cue.key],
+        atSec: cue.atSec,
+        gainDb: cue.gainDb ?? SFX_GAIN_DB,
+      })),
+    ]),
+  );
+  logger.info('case-file: episode audio', {
+    musicSegments: musicSegments.length,
+    ambience: audio.ambience?.key,
+    sfx: [...sfxByShot.values()].reduce((n, cues) => n + cues.length, 0),
+  });
+  return {
+    musicSegments,
+    ambience: audio.ambience && { path: kit[audio.ambience.key], gainDb: audio.ambience.gain_db },
+    sfxForScene: (id) => sfxByShot.get(id) ?? [],
+    loudness: {
+      targetLufs: project.qa?.targetLufs ?? -14,
+      maxTruePeakDb: project.qa?.maxTruePeakDb ?? -1,
+    },
+  };
+}
+
+// Measured lengths of the job's video clips, for case-file's shortfall check.
+async function clipDurations(
+  ctx: TemplateHandlerCtx,
+  files: Record<string, string | undefined>,
+): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  if (!ctx.deps.audioDurationSec) return out;
+  for (const [id, file] of Object.entries(files)) {
+    if (file && /\.(mp4|mov|webm|m4v)$/i.test(file)) {
+      out[id] = await ctx.deps.audioDurationSec(file);
+    }
+  }
+  return out;
+}
+
 const caseFileHandler: TemplateHandler = {
   async compileOutputs(ctx) {
     const { job, resolvedJob, tmpDir, storage, fetchFn, runner, deps } = ctx;
@@ -611,6 +747,11 @@ const caseFileHandler: TemplateHandler = {
       openingQuote: firstQuote(shot),
     }));
 
+    const episodeAudio = await resolveEpisodeAudio(ctx);
+    const clipSecs = await clipDurations(
+      ctx,
+      Object.fromEntries(scenes.map((s) => [s.id, s.imagePath])),
+    );
     const watermarkPath = await downloadBrandWatermark(ctx);
     const sceneWords = await narrationWordTimings(
       ctx,
@@ -638,6 +779,10 @@ const caseFileHandler: TemplateHandler = {
             : null,
         narrationDurationSec: (sceneId) => ttsOut!.durations[sceneId],
         transcribedWords: (sceneId) => sceneWords[sceneId] ?? null,
+        ...episodeAudio,
+        clipDurationSec: (sceneId) => clipSecs[sceneId],
+        clipEndBehavior: caseConfig.clipEndBehavior,
+        onWarning: (message) => ctx.logger.warn(`case-file: ${message}`, { outputId }),
       });
     }
     return { timelines, engine: 'remotion' };
@@ -1355,6 +1500,8 @@ async function runPublishOnly(
 export const REEL_FINISHED_KIND = 'reel-finished';
 // The hook frame of a rendered output, set as a reel's cover.
 export const COVER_KIND = 'cover';
+// Track F: a case-file episode's mixed master track (`<out>.master-audio.m4a`).
+export const MASTER_AUDIO_KIND = 'audio-master';
 
 // The hook moment for the cover: 2 s in (a counter has finished counting),
 // or the middle of a shorter first scene.
@@ -1705,6 +1852,17 @@ async function runLoadedJob(
       await artifactsRepo.record(job.id, 'render', 'video', url, videoMeta);
       logger.info(`uploaded ${outputId}`, { url });
 
+      // Track F: the episode's master audio, kept so it can be remixed (or a
+      // dub cut against it) without rendering the picture again.
+      const masterAudio = localPath.replace(/\.mp4$/, '.master-audio.m4a');
+      if (existsSync(masterAudio)) {
+        const master = await storage.put({
+          localPath: masterAudio,
+          key: `jobs/${job.id}/rendered/${outputId}.master-audio.m4a`,
+        });
+        await artifactsRepo.record(job.id, 'render', MASTER_AUDIO_KIND, master.url, { outputId });
+      }
+
       const platform = OUTPUT_TO_PLATFORM[outputId];
       if (platform) {
         renderedVideoUrls[platform] = url;
@@ -1752,6 +1910,8 @@ async function runLoadedJob(
           };
         },
         maxVoicelessSec: project.qa.maxVoicelessSec,
+        voicelessWarnSec: project.qa.voicelessWarnSec,
+        lufsFailTolerance: project.qa.lufsTolerance,
         visionCheck:
           project.qa.visionCheck && deps.visionCheck
             ? (outputId) => deps.visionCheck!(outputLocalPaths[outputId])

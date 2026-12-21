@@ -645,9 +645,156 @@ test('runJob: case-file handler compiles, renders, and delivers using the real c
     };
     assert.equal(stockScene.source?.type, 'video');
     assert.match(stockScene.source!.localPath, /images\/source-[0-9a-f]{12}\.mp4$/);
+    // Track F opt-in: no segments, ambience or SFX, so the picture keeps its
+    // own audio exactly as before (no muted render, no episode mix).
+    const plain = renderedTimelines[0] as unknown as TimelineT;
+    assert.equal(plain.audioMix, undefined);
+    assert.equal(plain.muted, undefined);
+    assert.equal(plain.loudnorm, undefined);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test('runJob: a case-file episode with music segments, ambience and SFX renders muted and stores its master audio', async () => {
+  const manifest = Manifest.parse({
+    version: '1',
+    projectRef: 'UFA_ep0',
+    template: 'case-file',
+    visual: { mode: 'case-file' },
+    case_file: { caseId: 'ep0', skin: 'football-archive' },
+    shots: [
+      { id: 'a', voiceover_text: 'Kick-off in Asuncion.', durationSecs: 2 },
+      {
+        id: 'b',
+        voiceover_text: 'Then the whistle.',
+        sfx: [{ key: 'ref_whistle', atSec: 1.5 }],
+      },
+      { id: 'c', voiceover_text: 'And the silence after.' },
+    ],
+    audio: {
+      voice: 'bm_george',
+      music: {
+        segments: [
+          { fromShotId: 'a', toShotId: 'b', kit: 'tension' },
+          { fromShotId: 'c', toShotId: 'c', file: 'https://cdn.test/reflective.mp3', gain_db: -20 },
+        ],
+      },
+      ambience: { key: 'stadium_hum' },
+    },
+    outputs: ['yt'],
+  });
+  const rendered: TimelineT[] = [];
+  const stored: string[] = [];
+  const records: Array<{ kind: string; meta: unknown }> = [];
+  const kitRequests: string[][] = [];
+  const project = {
+    slug: 'ufa',
+    orgId: 'org',
+    defaults: { template: 'case-file', voice: 'bm_george', speed: 1, outputs: ['yt'] },
+    gates: [],
+    publishTargets: [],
+    providers: {
+      tts: 'kokoro-js',
+      captions: 'whisper',
+      image: 'fal',
+      storage: 'local',
+      publish: 'youtube',
+    },
+    qa: { targetLufs: -14, maxTruePeakDb: -1, visionCheck: false, lufsTolerance: 1 },
+  };
+  const deps = {
+    jobsRepo: {
+      getById: async () => ({
+        id: 'job-9',
+        org_id: 'org',
+        project_id: 'p',
+        manifest,
+        status: 'created',
+      }),
+      updateStatus: async () => {},
+      updateStatusIf: async () => true,
+      markFailed: async (_id: string, f: { error: string }) => {
+        throw new Error(`unexpected failure: ${f.error}`);
+      },
+    },
+    projectsRepo: {
+      getById: async () => ({ id: 'p', org_id: 'org', slug: 'ufa', config: project }),
+    },
+    createArtifactsRepo: () => ({
+      record: async (_j: string, _s: string, kind: string, _u: string, meta: unknown) => {
+        records.push({ kind, meta });
+      },
+      listForJob: async () => [],
+    }),
+    createStageStore: () => ({
+      getLastRun: async () => null,
+      recordStart: async () => {},
+      recordEnd: async () => {},
+      log: async () => {},
+    }),
+    createStorage: () => ({
+      signedUrl: async (key: string) => `https://storage.test/${key}`,
+      put: async ({ key }: { key: string }) => {
+        stored.push(key);
+        return { url: `https://storage.test/${key}` };
+      },
+    }),
+    synthesise: async () => {
+      const wavPath = path.join(os.tmpdir(), `ufa-vo-${Math.random()}.wav`);
+      await writeFile(wavPath, 'wav');
+      return { wavPath, durationSec: 3 };
+    },
+    fetchKitFiles: async (keys: string[], dir: string) => {
+      kitRequests.push(keys);
+      return Object.fromEntries(keys.map((k) => [k, path.join(dir, `kit_${k}.mp3`)]));
+    },
+    measureLufs: async (file: string) => (file.includes('tension') ? -16 : -30),
+    fetchFn: (async () => new Response('mp3-bytes')) as unknown as typeof fetch,
+    compileCaseFile,
+    render: async (timeline: TimelineT, opts: { outputDir: string }) => {
+      await mkdir(opts.outputDir, { recursive: true });
+      const out = path.join(opts.outputDir, `${timeline.contentId}.mp4`);
+      await writeFile(out, 'mp4');
+      await writeFile(out.replace(/\.mp4$/, '.master-audio.m4a'), 'm4a');
+      rendered.push(timeline);
+      return out;
+    },
+    measureVideo: async () => ({
+      durationSec: rendered[0].scenes.reduce((n, s) => n + s.durationSecs, 0) + 2.5,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      integratedLufs: -14.2,
+      truePeakDb: -2.1,
+    }),
+    detectBlackFrames: async () => [],
+  } as unknown as RunJobDeps;
+
+  await runJob({ jobId: 'job-9' }, deps, createLogger({ level: 'error' }));
+
+  assert.deepEqual(kitRequests, [['tension', 'stadium_hum', 'ref_whistle']]);
+  const timeline = rendered[0];
+  assert.equal(timeline.muted, true);
+  assert.deepEqual(timeline.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });
+  const [first, second] = timeline.audioMix!.segments;
+  // The kit bed is levelled to bed_lufs (-24) from its measured -16; the
+  // URL bed keeps its own gain.
+  assert.match(first.path, /kit_tension\.mp3$/);
+  assert.equal(first.gainDb, -8);
+  assert.match(second.path, /music\/segment-1\.mp3$/);
+  assert.equal(second.gainDb, -20);
+  assert.equal(timeline.audioMix!.ambience!.gainDb, -36);
+  // Shot b starts after a's 3.5 s (3 s narration + 0.5 s tail); its whistle 1.5 s in.
+  assert.deepEqual(
+    timeline.audioMix!.sfx.map((c) => [path.basename(c.path), c.atSec, c.gainDb]),
+    [['kit_ref_whistle.mp3', 3.5 + 1.5, -14]],
+  );
+  assert.ok(stored.includes('jobs/job-9/rendered/yt.master-audio.m4a'));
+  assert.deepEqual(
+    records.filter((r) => r.kind === 'audio-master').map((r) => r.meta),
+    [{ outputId: 'yt' }],
+  );
 });
 
 test('runJob: throws a clear error for an unsupported visual.mode', async () => {

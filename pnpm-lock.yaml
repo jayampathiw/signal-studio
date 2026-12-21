@@ -347,6 +347,9 @@ importers:
       '@signal-studio/render-core':
         specifier: workspace:*
         version: link:../core
+      '@signal-studio/render-ffmpeg':
+        specifier: workspace:*
+        version: link:../ffmpeg
       '@signal-studio/types':
         specifier: workspace:*
         version: link:../../types
