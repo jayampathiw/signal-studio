@@ -55,6 +55,9 @@ export type CaseFileProps = {
     autoZoom?: boolean;
   } | null;
   watermarkUrl?: string;
+  // Track F: false leaves spoken captions out (a 16:9 documentary ships them
+  // as an .srt); default true.
+  burnCaptions?: boolean;
   scenes: CaseFileScene[];
 };
 
@@ -97,7 +100,12 @@ function renderVisual(visual: SceneVisual, opening: boolean) {
 // previous *document* scene's image (never renders blank; visual scenes don't
 // interrupt this), and a scene with no explicit zoomFrom picks up where the
 // previous scene's camera move on the same document left off.
-export const CaseFile: React.FC<CaseFileProps> = ({ scenes, watermarkUrl, caseMeta }) => {
+export const CaseFile: React.FC<CaseFileProps> = ({
+  scenes,
+  watermarkUrl,
+  caseMeta,
+  burnCaptions = true,
+}) => {
   const { fps } = useVideoConfig();
   // Data Visualization format drops the outro brand card — feedback found a static
   // card disrupts pacing on a short-form (55-65s) video; source citation moves to
@@ -157,7 +165,9 @@ export const CaseFile: React.FC<CaseFileProps> = ({ scenes, watermarkUrl, caseMe
               opening={from === 0}
             />
           )}
-          <CaptionLayer text={scene.captionText} words={scene.words} plate={!scene.visual} />
+          {burnCaptions && (
+            <CaptionLayer text={scene.captionText} words={scene.words} plate={!scene.visual} />
+          )}
           {scene.overlay && <TitleOverlay {...scene.overlay} />}
           {scene.narrationUrl && <Audio src={resolveAsset(scene.narrationUrl)} />}
         </Sequence>

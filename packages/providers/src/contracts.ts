@@ -141,8 +141,20 @@ export interface PublishProvider {
     // it instead of posting a second copy.
     onFinished?: (videoId: string) => Promise<void>;
     finishedVideoId?: string;
+    // Track F — YouTube only.
+    youtube?: YoutubePublishExtras;
   }): Promise<PublishResultT>;
 }
+
+export type YoutubePublishExtras = {
+  // A Short (9:16, ≤ 3 min) links to /shorts/, anything else to /watch.
+  shortForm?: boolean;
+  // Always declared on upload (false unless set).
+  hasPaidProductPlacement?: boolean;
+  categoryId?: string;
+  // A timed .srt to add as a caption track after the upload.
+  captions?: { url: string; language: string; name?: string };
+};
 
 /**
  * P3.7 addition — a `carousel` template output is N still images, not one

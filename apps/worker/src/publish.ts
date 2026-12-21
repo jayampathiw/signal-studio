@@ -50,6 +50,12 @@ export function createPublishProviderFor(platform: string, credentialRef: string
             YoutubeVideosInsertClient['videos']['insert']
           >,
       },
+      captions: {
+        insert: (args) =>
+          youtube.captions.insert(args) as unknown as ReturnType<
+            NonNullable<YoutubeVideosInsertClient['captions']>['insert']
+          >,
+      },
     };
     return createYoutubePublishProvider({ youtubeClient });
   }

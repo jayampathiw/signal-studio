@@ -82,6 +82,7 @@ import { syncDeskPost, type ConfirmDeskPost } from '../desk.ts';
 import type { Logger } from '../logger.ts';
 import { resolveMusicBed } from '../music.ts';
 import { resolveShotSources } from '../sources.ts';
+import { timelineSrt } from '../srt.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -411,6 +412,12 @@ export type TemplateHandler = {
 // Track A (ADR-002) — shared by the two templates that take a music bed
 // from the job. A track must be allowed on every platform the job lands on:
 // its rendered outputs and its publish targets.
+// Track F: spoken captions are burned into the picture unless the manifest
+// turns them off for this output (a 16:9 documentary ships an .srt instead).
+function burnsCaptions(manifest: ManifestT, outputId: string): boolean {
+  return manifest.captions_burned?.[outputId] ?? true;
+}
+
 // Every platform the job lands on: its rendered outputs and publish targets.
 function jobPlatforms(ctx: TemplateHandlerCtx): string[] {
   const platforms = new Set<string>(ctx.job.manifest.publish);
@@ -780,6 +787,7 @@ const caseFileHandler: TemplateHandler = {
         narrationDurationSec: (sceneId) => ttsOut!.durations[sceneId],
         transcribedWords: (sceneId) => sceneWords[sceneId] ?? null,
         ...episodeAudio,
+        burnCaptions: burnsCaptions(job.manifest, outputId),
         clipDurationSec: (sceneId) => clipSecs[sceneId],
         clipEndBehavior: caseConfig.clipEndBehavior,
         onWarning: (message) => ctx.logger.warn(`case-file: ${message}`, { outputId }),
@@ -899,6 +907,9 @@ const stillsKenburnsHandler: TemplateHandler = {
             : null,
         voDurationSec: (sceneN) => ttsOut!.durations[`S${pad2(sceneN)}`],
         sceneCaptions,
+        noCaptionScenes: burnsCaptions(job.manifest, outputId)
+          ? undefined
+          : new Set(parsed.scenes.map((s) => s.scene_n)),
       });
     }
     return { timelines, engine: 'ffmpeg' };
@@ -1068,7 +1079,7 @@ const shorts916Handler: TemplateHandler = {
           return resolved;
         },
         sceneVo,
-        sceneCaptions,
+        sceneCaptions: burnsCaptions(job.manifest, outputId) ? sceneCaptions : {},
         watermarkPath,
         watermarkOpacity: watermarkPath ? 0.9 : undefined,
         watermarkText: ctx.project.brand?.label,
@@ -1449,6 +1460,8 @@ async function runPublishOnly(
               platform,
               videoId,
             }),
+          coverUrls(artifacts),
+          job.manifest,
         );
         const runner = new StageRunner(deps.createStageStore(job.org_id));
         runner.register(
@@ -1502,6 +1515,8 @@ export const REEL_FINISHED_KIND = 'reel-finished';
 export const COVER_KIND = 'cover';
 // Track F: a case-file episode's mixed master track (`<out>.master-audio.m4a`).
 export const MASTER_AUDIO_KIND = 'audio-master';
+// Track F: an output's narration as a timed .srt (`<out>.<lang>.srt`).
+export const CAPTIONS_SRT_KIND = 'captions-srt';
 
 // The hook moment for the cover: 2 s in (a counter has finished counting),
 // or the middle of a shorter first scene.
@@ -1519,12 +1534,17 @@ function reelAwarePublish(
   artifacts: ArtifactRow[],
   recordFinished: (platform: string, videoId: string) => Promise<unknown>,
   covers: Record<string, string> = coverUrls(artifacts),
+  manifest?: ManifestT,
 ): PublishFn {
   const finished = latestBy(
     artifacts.filter((a) => a.kind === REEL_FINISHED_KIND),
     (a) => a.metadata.platform as string | undefined,
   );
-  return (args) => {
+  return (publishArgs) => {
+    const args =
+      publishArgs.platform === 'youtube' && manifest
+        ? withYoutubeExtras(publishArgs, manifest, artifacts)
+        : publishArgs;
     if (!args.reel) return providerFor(args.platform).post(args);
     const finishedVideoId = finished.get(args.platform)?.metadata.videoId;
     return providerFor(args.platform).post({
@@ -1535,6 +1555,41 @@ function reelAwarePublish(
         await recordFinished(args.platform, videoId);
       },
     });
+  };
+}
+
+// Track F: what YouTube needs beyond the shared publish args — the job's
+// synthetic-media / paid-placement / category settings, Short vs long-form
+// (from the rendered yt video), and the .srt to add as a caption track.
+export function withYoutubeExtras(
+  args: Parameters<PublishFn>[0],
+  manifest: ManifestT,
+  artifacts: ArtifactRow[],
+): Parameters<PublishProvider['post']>[0] {
+  const settings = manifest.youtube ?? {};
+  const forYt = (kind: string) =>
+    latestBy(
+      artifacts.filter((a) => a.kind === kind),
+      (a) => a.metadata.outputId as string | undefined,
+    ).get('yt');
+  const video = forYt('video')?.metadata;
+  const srt = forYt(CAPTIONS_SRT_KIND);
+  const duration = video?.durationSec;
+  return {
+    ...args,
+    aiDisclosure: settings.containsSyntheticMedia ?? args.aiDisclosure,
+    youtube: {
+      shortForm:
+        video === undefined
+          ? undefined
+          : video.aspectRatio === '9:16' && typeof duration === 'number' && duration <= 180,
+      hasPaidProductPlacement: settings.hasPaidProductPlacement ?? false,
+      categoryId: settings.categoryId,
+      captions:
+        settings.uploadCaptionsSrt && srt
+          ? { url: srt.url, language: String(srt.metadata.language ?? 'en') }
+          : undefined,
+    },
   };
 }
 
@@ -1852,6 +1907,23 @@ async function runLoadedJob(
       await artifactsRepo.record(job.id, 'render', 'video', url, videoMeta);
       logger.info(`uploaded ${outputId}`, { url });
 
+      // Track F: the narration as a timed .srt beside the video (YouTube
+      // closed captions), in the project's language.
+      const srt = job.manifest.captions_export_srt ? timelineSrt(timeline) : undefined;
+      if (srt) {
+        const language = project.language ?? 'en';
+        const srtPath = path.join(renderOutDir, `${outputId}.${language}.srt`);
+        await writeFile(srtPath, srt, 'utf8');
+        const stored = await storage.put({
+          localPath: srtPath,
+          key: `jobs/${job.id}/rendered/${outputId}.${language}.srt`,
+        });
+        await artifactsRepo.record(job.id, 'render', CAPTIONS_SRT_KIND, stored.url, {
+          outputId,
+          language,
+        });
+      }
+
       // Track F: the episode's master audio, kept so it can be remixed (or a
       // dub cut against it) without rendering the picture again.
       const masterAudio = localPath.replace(/\.mp4$/, '.master-audio.m4a');
@@ -1940,6 +2012,7 @@ async function runLoadedJob(
             videoId,
           }),
         covers,
+        job.manifest,
       );
 
       runner.register(
