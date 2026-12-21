@@ -42,6 +42,8 @@ export type CaseFileScene = {
   narrationUrl?: string;
   // Shot 1's title (`overlay_text`), scene-relative seconds.
   overlay?: { text: string; inSec: number; outSec: number } | null;
+  // The scene's clip ends this many seconds in; hold its last frame after.
+  sourceDurationSec?: number | null;
 };
 
 export type CaseFileProps = {
@@ -142,7 +144,7 @@ export const CaseFile: React.FC<CaseFileProps> = ({ scenes, watermarkUrl, caseMe
           {scene.visual ? (
             renderVisual(scene.visual, from === 0)
           ) : isVideoAsset(imageUrl) ? (
-            <StockVideo videoUrl={imageUrl}>
+            <StockVideo videoUrl={imageUrl} holdFromSec={scene.sourceDurationSec ?? undefined}>
               {scene.waveformOverlay && <WaveformOverlay />}
             </StockVideo>
           ) : (

@@ -114,6 +114,24 @@ async function downloadKit(
   return paths;
 }
 
+// Track F: the kit files a mix names, downloaded once into workDir. Every
+// missing key is reported together, before any mixing starts.
+export async function fetchKitFiles(
+  keys: string[],
+  workDir: string,
+): Promise<Record<string, string>> {
+  if (keys.length === 0) return {};
+  const manifest = await loadManifest();
+  const missing = [...new Set(keys)].filter((k) => !manifest[k]);
+  if (missing.length > 0) {
+    throw new Error(
+      `Audio kit has no ${missing.map((k) => `"${k}"`).join(', ')} ` +
+        `(available: ${Object.keys(manifest).sort().join(', ')})`,
+    );
+  }
+  return downloadKit(manifest, keys, workDir);
+}
+
 // ── Stem builders ─────────────────────────────────────────────────────────────
 
 async function loopTrimTo(

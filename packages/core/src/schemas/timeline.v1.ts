@@ -270,6 +270,9 @@ export const TimelineScene = z.object({
   // Where the scene starts in the whole video, seconds (case-file sets it so
   // the audio mix and the .srt line up with the picture).
   startSec: z.number().min(0).optional(),
+  // Length of the scene's video clip when it is shorter than the scene:
+  // the picture holds the clip's last frame from there.
+  sourceDurationSec: z.number().positive().optional(),
 });
 
 // Track F: case-file's episode audio, mixed by render-ffmpeg after a muted

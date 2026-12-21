@@ -296,3 +296,53 @@ test('qa stage: a long stretch without narration warns (dead air), naming where'
   const checks = (ok?.outputs as { checks: Array<{ name: string; status: string }> }).checks;
   assert.equal(checks.find((c) => c.name === 'voicelessStretch')?.status, 'pass');
 });
+
+// Track F — per-project loudness tolerance and the soft dead-air warning.
+test('qa stage: with lufsFailTolerance, loudness off target fails the job', async () => {
+  const stage = createQaStage({
+    measure: async () => ({ ...goodMeasurement, integratedLufs: -15.4 }),
+    detectBlackFrames: async () => [],
+    expected: () => goodExpected,
+    lufsFailTolerance: 1,
+  });
+  await assert.rejects(
+    () => stage.run({ job, outputId: 'fb', cancelled: () => false }),
+    /integratedLufs.*-15\.40 LUFS vs target -14 ±1/,
+  );
+  const ok = createQaStage({
+    measure: async () => ({ ...goodMeasurement, integratedLufs: -14.6 }),
+    detectBlackFrames: async () => [],
+    expected: () => goodExpected,
+    lufsFailTolerance: 1,
+  });
+  const result = await ok.run({ job, outputId: 'fb', cancelled: () => false });
+  assert.deepEqual(result?.warnings, []);
+});
+
+test('qa stage: voicelessWarnSec warns past 2 s and fails past maxVoicelessSec', async () => {
+  const voice = (gap: number) => ({
+    narration: [
+      { startSec: 0, endSec: 5 },
+      { startSec: 5 + gap, endSec: 20 },
+    ],
+    quiet: [],
+    endSec: 20,
+  });
+  const stage = (gap: number) =>
+    createQaStage({
+      measure: async () => ({ ...goodMeasurement, durationSec: 20 }),
+      detectBlackFrames: async () => [],
+      expected: () => ({ ...goodExpected, durationSec: 20, voice: voice(gap) }),
+      voicelessWarnSec: 2,
+      maxVoicelessSec: 4,
+    });
+  const warned = await stage(3).run({ job, outputId: 'fb', cancelled: () => false });
+  assert.match(
+    warned?.warnings?.join() ?? '',
+    /voicelessStretch: 1 stretch\(es\) with no narration over 2s: 5\.0–8\.0s/,
+  );
+  await assert.rejects(
+    () => stage(4.5).run({ job, outputId: 'fb', cancelled: () => false }),
+    /voicelessStretch.*over 4s: 5\.0–9\.5s/,
+  );
+});

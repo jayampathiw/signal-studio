@@ -268,3 +268,96 @@ test('opening rule skips a card or a document with no highlight as shot 1', () =
   );
   assert.doesNotThrow(() => compile(baseParams()));
 });
+
+// Track F — episode audio and clip length.
+const narrated = {
+  findNarrationPath: (id: string) => `/vo/${id}.wav`,
+  narrationDurationSec: (id: string) => ({ a: 2.01, b: 3.333, c: 1 })[id]!,
+};
+
+test('scenes carry their start on the frame-rounded clock CaseFile.tsx lays them out on', () => {
+  const timeline = compile(
+    baseParams({ scenes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], ...narrated }),
+  );
+  // 2.51 s → 75 frames, 3.833 s → 115 frames (30 fps).
+  assert.deepEqual(
+    timeline.scenes.map((s) => s.startSec),
+    [0, 75 / 30, (75 + 115) / 30],
+  );
+});
+
+test('no music, ambience or SFX: no audio mix, the picture keeps its own audio', () => {
+  const timeline = compile(baseParams());
+  assert.equal(timeline.audioMix, undefined);
+  assert.equal(timeline.muted, undefined);
+  assert.equal(timeline.loudnorm, undefined);
+});
+
+test('music segments, ambience and SFX become one audio mix on the video clock', () => {
+  const timeline = compile(
+    baseParams({
+      scenes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+      ...narrated,
+      musicSegments: [
+        { fromSceneId: 'a', toSceneId: 'b', path: '/kit/tension.mp3', gainDb: -14 },
+        { fromSceneId: 'c', toSceneId: 'c', path: '/music/reflective.mp3', gainDb: -16 },
+      ],
+      ambience: { path: '/kit/stadium_hum.mp3', gainDb: -36 },
+      sfxForScene: (id: string) =>
+        id === 'b' ? [{ path: '/kit/ref_whistle.mp3', atSec: 1.5, gainDb: -10 }] : [],
+      loudness: { targetLufs: -14, maxTruePeakDb: -1 },
+    }),
+  );
+  assert.equal(timeline.muted, true);
+  assert.deepEqual(timeline.loudnorm, { targetLufs: -14, maxTruePeakDb: -1 });
+  assert.deepEqual(timeline.audioMix?.segments, [
+    { fromSec: 0, toSec: 2.5 + 3.833, path: '/kit/tension.mp3', gainDb: -14 },
+    {
+      fromSec: (75 + 115) / 30,
+      toSec: (75 + 115) / 30 + 1.5,
+      path: '/music/reflective.mp3',
+      gainDb: -16,
+    },
+  ]);
+  assert.deepEqual(timeline.audioMix?.sfx, [
+    { path: '/kit/ref_whistle.mp3', atSec: 2.5 + 1.5, gainDb: -10 },
+  ]);
+  assert.deepEqual(timeline.audioMix?.ambience, { path: '/kit/stadium_hum.mp3', gainDb: -36 });
+});
+
+test('a clip shorter than its scene holds its last frame and warns; error mode refuses it', () => {
+  const warnings: string[] = [];
+  const params = baseParams({
+    scenes: [{ id: 'a', imagePath: '/clips/a.mp4' }],
+    ...narrated,
+    clipDurationSec: () => 1.2,
+    onWarning: (m: string) => warnings.push(m),
+  });
+  const timeline = compile(params);
+  assert.equal(timeline.scenes[0].sourceDurationSec, 1.2);
+  assert.match(warnings[0], /clip is 1\.20s but the scene runs 2\.51s .*holding its last frame/);
+  assert.throws(
+    () => compile({ ...params, clipEndBehavior: 'error' }),
+    (e: unknown) => e instanceof CaseFileCompileError && /1\.31s short/.test((e as Error).message),
+  );
+});
+
+test('a clip that covers its scene, or is short by under 0.5 s in error mode, is fine', () => {
+  const ok = compile(
+    baseParams({
+      scenes: [{ id: 'a', imagePath: '/clips/a.mp4' }],
+      ...narrated,
+      clipDurationSec: () => 9,
+    }),
+  );
+  assert.equal(ok.scenes[0].sourceDurationSec, undefined);
+  const nearly = compile(
+    baseParams({
+      scenes: [{ id: 'a', imagePath: '/clips/a.mp4' }],
+      ...narrated,
+      clipDurationSec: () => 2.2,
+      clipEndBehavior: 'error',
+    }),
+  );
+  assert.equal(nearly.scenes[0].sourceDurationSec, 2.2);
+});

@@ -8,6 +8,7 @@ import { bundle } from '@remotion/bundler';
 import { makeCancelSignal, renderMedia, selectComposition } from '@remotion/renderer';
 import type { TimelineT as Timeline } from '@signal-studio/core/schemas';
 import { registerEngine } from '@signal-studio/render-core/engine';
+import { mixEpisodeAudio, muxAudio } from '@signal-studio/render-ffmpeg/episode-mix';
 // timeline.v1 (zod) — a strict superset of every field this file and its
 // compositions actually read (contentId/aspectRatio/scenes/watermark/
 // template/caseMeta all carry over from the old @signal-studio/types
@@ -62,6 +63,11 @@ const remotionEngine = {
       });
 
       const outputPath = join(outputDir, `${timeline.contentId}.mp4`);
+      // Track F: a timeline with an episode mix renders its picture muted;
+      // the audio is mixed from stems and muxed in afterwards.
+      const picturePath = timeline.audioMix
+        ? join(outputDir, `${timeline.contentId}.picture.mp4`)
+        : outputPath;
       // A cancelled job (cancel_job) stops the render mid-way.
       signal?.throwIfAborted();
       const { cancelSignal, cancel } = makeCancelSignal();
@@ -70,16 +76,27 @@ const remotionEngine = {
         composition,
         serveUrl: bundled,
         codec: 'h264',
-        outputLocation: outputPath,
+        outputLocation: picturePath,
         inputProps,
         cancelSignal,
+        muted: timeline.muted === true,
         // Measured on 2 cores (2026-12-06): ~12% faster than the default
         // preset. Concurrency (+9%) and OffthreadVideo threads/cache (+11%,
         // 1 GB) weren't worth their memory; nearly all the time is Chrome
         // pulling full-size frames out of the clip.
         x264Preset: 'veryfast',
       });
-      if (timeline.loudnorm) await normaliseLoudness(outputPath, timeline.loudnorm, signal);
+      if (timeline.audioMix) {
+        await mixAndMux(
+          timeline,
+          picturePath,
+          outputPath,
+          composition.durationInFrames / composition.fps,
+          signal,
+        );
+      } else if (timeline.loudnorm) {
+        await normaliseLoudness(outputPath, timeline.loudnorm, signal);
+      }
 
       return outputPath;
     } finally {
@@ -90,6 +107,41 @@ const remotionEngine = {
     }
   },
 };
+
+// The master track: narration at each scene's start, the music beds (the
+// last one carried through the outro), ambience and SFX, mastered to the
+// timeline's loudness — kept next to the video as `<contentId>.master-audio.m4a`
+// so the audio can be redone without rendering the picture again.
+async function mixAndMux(
+  timeline: Timeline,
+  picturePath: string,
+  outputPath: string,
+  durationSec: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const mix = timeline.audioMix!;
+  const lastSceneEnd = Math.max(...timeline.scenes.map((s) => (s.startSec ?? 0) + s.durationSecs));
+  const music = mix.segments.map((seg) =>
+    seg.toSec >= lastSceneEnd - 0.05 ? { ...seg, toSec: durationSec } : seg,
+  );
+  const masterPath = outputPath.replace(/\.mp4$/, '.master-audio.m4a');
+  await mixEpisodeAudio({
+    durationSec,
+    narration: timeline.scenes
+      .filter((s) => s.narrationPath)
+      .map((s) => ({ path: s.narrationPath!, startSec: s.startSec ?? 0 })),
+    music,
+    ambience: mix.ambience,
+    sfx: mix.sfx,
+    outPath: masterPath,
+    workDir: dirname(outputPath),
+    targetLufs: timeline.loudnorm?.targetLufs ?? -14,
+    maxTruePeakDb: timeline.loudnorm?.maxTruePeakDb ?? -1,
+    signal,
+  });
+  await muxAudio(picturePath, masterPath, outputPath, signal);
+  rmSync(picturePath, { force: true });
+}
 
 // The same final pass as render-ffmpeg's: the whole mix (clips' own sound,
 // narration, music) brought to the project's loudness; video copied as is.
@@ -233,6 +285,7 @@ function timelineToProps(
         words: scene.words ?? null,
         narrationUrl: toAssetRef(scene.narrationPath, assetRefs),
         overlay: scene.overlay ?? null,
+        sourceDurationSec: scene.sourceDurationSec ?? null,
       })),
     };
   }

@@ -94,9 +94,15 @@ export type QaStageOptions = {
   durationToleranceSec?: number;
   fpsTolerance?: number;
   lufsWarnTolerance?: number;
+  // Track F: a project mastering to a tight target fails the job beyond
+  // this many LU (unset: only the wide `lufsWarnTolerance` warning).
+  lufsFailTolerance?: number;
   blackFrameFailSec?: number;
   safeZoneMargin?: number;
   maxVoicelessSec?: number;
+  // Track F: warn on dead air past this, and fail past `maxVoicelessSec`
+  // (unset: warn past `maxVoicelessSec`, never fail).
+  voicelessWarnSec?: number;
 };
 
 export class QaFailedError extends Error {
@@ -165,18 +171,25 @@ export function createQaStage(opts: QaStageOptions): StageDefinition {
       );
 
       const lufsDiff = Math.abs(measured.integratedLufs - expected.targetLufs);
+      const lufsFail = opts.lufsFailTolerance;
       checks.push(
-        lufsDiff > lufsTol
+        lufsFail !== undefined && lufsDiff > lufsFail
           ? {
               name: 'integratedLufs',
-              status: 'warn',
-              detail: `measured ${measured.integratedLufs.toFixed(2)} LUFS vs target ${expected.targetLufs} (off by ${lufsDiff.toFixed(2)} LU) — verify this isn't a silent/broken audio track, not necessarily a defect on its own`,
+              status: 'fail',
+              detail: `measured ${measured.integratedLufs.toFixed(2)} LUFS vs target ${expected.targetLufs} ±${lufsFail} (off by ${lufsDiff.toFixed(2)} LU) — the mix wasn't mastered to the project's loudness`,
             }
-          : {
-              name: 'integratedLufs',
-              status: 'pass',
-              detail: `${measured.integratedLufs.toFixed(2)} LUFS`,
-            },
+          : lufsDiff > lufsTol
+            ? {
+                name: 'integratedLufs',
+                status: 'warn',
+                detail: `measured ${measured.integratedLufs.toFixed(2)} LUFS vs target ${expected.targetLufs} (off by ${lufsDiff.toFixed(2)} LU) — verify this isn't a silent/broken audio track, not necessarily a defect on its own`,
+              }
+            : {
+                name: 'integratedLufs',
+                status: 'pass',
+                detail: `${measured.integratedLufs.toFixed(2)} LUFS`,
+              },
       );
 
       checks.push(
@@ -227,23 +240,33 @@ export function createQaStage(opts: QaStageOptions): StageDefinition {
       }
 
       if (expected.voice?.narration.length) {
-        const long = voicelessStretches(expected.voice).filter(
-          (w) => w.endSec - w.startSec > maxVoiceless,
-        );
+        const stretches = voicelessStretches(expected.voice);
+        const warnAt = opts.voicelessWarnSec ?? maxVoiceless;
+        const long = stretches.filter((w) => w.endSec - w.startSec > warnAt);
+        const tooLong =
+          opts.voicelessWarnSec !== undefined
+            ? stretches.filter((w) => w.endSec - w.startSec > maxVoiceless)
+            : [];
         const fmt = (w: QaWindow) =>
           `${w.startSec.toFixed(1)}–${w.endSec.toFixed(1)}s (${(w.endSec - w.startSec).toFixed(1)}s)`;
         checks.push(
-          long.length
+          tooLong.length
             ? {
                 name: 'voicelessStretch',
-                status: 'warn',
-                detail: `${long.length} stretch(es) with no narration over ${maxVoiceless}s: ${long.slice(0, 3).map(fmt).join(', ')} — dead air; check that shot's length against its voiceover`,
+                status: 'fail',
+                detail: `${tooLong.length} stretch(es) with no narration over ${maxVoiceless}s: ${tooLong.slice(0, 3).map(fmt).join(', ')} — dead air; shorten the shot or add narration`,
               }
-            : {
-                name: 'voicelessStretch',
-                status: 'pass',
-                detail: `no stretch without narration over ${maxVoiceless}s`,
-              },
+            : long.length
+              ? {
+                  name: 'voicelessStretch',
+                  status: 'warn',
+                  detail: `${long.length} stretch(es) with no narration over ${warnAt}s: ${long.slice(0, 3).map(fmt).join(', ')} — dead air; check that shot's length against its voiceover`,
+                }
+              : {
+                  name: 'voicelessStretch',
+                  status: 'pass',
+                  detail: `no stretch without narration over ${warnAt}s`,
+                },
         );
       }
 
