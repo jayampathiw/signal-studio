@@ -5,6 +5,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 
 import { Manifest } from '../src/schemas/manifest.v1.ts';
 import { Project } from '../src/schemas/project.v1.ts';
+import { TacticalPitchPayload } from '../src/schemas/tactical.v1.ts';
 import { Timeline } from '../src/schemas/timeline.v1.ts';
 
 const OUT_DIR = path.resolve(import.meta.dirname, '..', '..', '..', 'docs', 'schemas');
@@ -13,6 +14,7 @@ const SCHEMAS: Record<string, unknown> = {
   'manifest.v1': Manifest,
   'project.v1': Project,
   'timeline.v1': Timeline,
+  'tactical.v1': TacticalPitchPayload,
 };
 
 await mkdir(OUT_DIR, { recursive: true });

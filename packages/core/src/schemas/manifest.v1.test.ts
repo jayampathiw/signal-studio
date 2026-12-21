@@ -146,3 +146,138 @@ test('shorts-916 sound_design scene numbers are 1-based and range-checked', () =
     /bed\.end_scene: end_scene \(2\) is before start_scene \(3\)/,
   );
 });
+
+// Track F — football documentary fields (case-file only).
+function footballManifest(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    version: '1',
+    projectRef: 'UFA_ep01',
+    template: 'case-file',
+    visual: { mode: 'case-file' },
+    case_file: { caseId: 'ep01', aspectRatio: '16:9', skin: 'football-archive', endScreenSecs: 18 },
+    shots: [
+      {
+        id: 's1',
+        clip: 'flow-01.mp4',
+        voiceover_text: 'Asuncion, nineteen ninety-eight.',
+        scorebug: { home: 'PAR', away: 'FRA', score: '0-0', minute: "70'" },
+        lower_third: { title: 'Jose Luis Chilavert', subtitle: 'Paraguay, goalkeeper' },
+        sfx: [{ key: 'crowd_roar', atSec: 1.5 }],
+      },
+      {
+        id: 's2',
+        image: 'still-02.png',
+        ai_label: true,
+        motion: 'push',
+        narration: 'ai-studio-s2.wav',
+      },
+      {
+        id: 's3',
+        narration: { url: 'https://drive.google.com/file/d/abc/view' },
+        visual: {
+          kind: 'tacticalPitch',
+          teams: { home: { color: '#D52B1E' }, away: { color: '#002395' } },
+          ball: {
+            path: [
+              [0, 50, 34],
+              [2, 90, 30],
+            ],
+          },
+        },
+      },
+    ],
+    audio: {
+      voice: 'bm_george',
+      music: {
+        segments: [
+          { fromShotId: 's1', toShotId: 's2', kit: 'tension' },
+          { fromShotId: 's3', toShotId: 's3', mood: 'reflective' },
+        ],
+      },
+      ambience: { key: 'stadium_hum' },
+    },
+    outputs: ['yt'],
+    captions_burned: { yt: false },
+    captions_export_srt: true,
+    youtube: { containsSyntheticMedia: true, hasPaidProductPlacement: false, categoryId: '17' },
+    ...overrides,
+  };
+}
+
+const issueText = (r: ReturnType<typeof Manifest.safeParse>) =>
+  r.success ? '' : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
+
+test('Track F: a full football documentary manifest parses with defaults', () => {
+  const m = Manifest.parse(footballManifest());
+  assert.equal(m.audio.ambience?.gain_db, -36);
+  assert.equal(m.shots[0].sfx?.[0].atSec, 1.5);
+  assert.equal(m.case_file?.skin, 'football-archive');
+});
+
+test('Track F: a bad tacticalPitch visual fails at create_job, with its path', () => {
+  const bad = footballManifest();
+  (bad.shots as Array<Record<string, unknown>>)[2].visual = {
+    kind: 'tacticalPitch',
+    teams: { home: { color: '#D52B1E' }, away: { color: '#002395' } },
+    ball: { path: [[0, 150, 34]] },
+  };
+  const r = Manifest.safeParse(bad);
+  assert.equal(r.success, false);
+  assert.match(issueText(r), /shots\.2\.visual\.ball\.path/);
+});
+
+test('Track F: other visual kinds still pass through untouched', () => {
+  const m = footballManifest();
+  (m.shots as Array<Record<string, unknown>>)[2].visual = { kind: 'counter', to: 7 };
+  assert.equal(Manifest.safeParse(m).success, true);
+});
+
+test('Track F: music segments must name real shots, in order, with one source', () => {
+  const missing = footballManifest({
+    audio: { music: { segments: [{ fromShotId: 's1', toShotId: 's9', kit: 'tension' }] } },
+  });
+  assert.match(issueText(Manifest.safeParse(missing)), /no shot "s9"/);
+  const overlap = footballManifest({
+    audio: {
+      music: {
+        segments: [
+          { fromShotId: 's1', toShotId: 's2', kit: 'tension' },
+          { fromShotId: 's2', toShotId: 's3', kit: 'somber' },
+        ],
+      },
+    },
+  });
+  assert.match(issueText(Manifest.safeParse(overlap)), /overlap or are out of shot order/);
+  const two = footballManifest({
+    audio: { music: { segments: [{ fromShotId: 's1', toShotId: 's3', kit: 'a', mood: 'b' }] } },
+  });
+  assert.match(issueText(Manifest.safeParse(two)), /exactly one of mood, kit or file/);
+});
+
+test('Track F: football fields are refused on other templates', () => {
+  const r = Manifest.safeParse(
+    validManifest({
+      audio: { ambience: { key: 'stadium_hum' } },
+      shots: [{ id: 's1', clip: 's1.mp4', sfx: [{ key: 'ref_whistle' }] }],
+    }),
+  );
+  assert.match(issueText(r), /ambience is a case-file feature/);
+  assert.match(issueText(r), /sfx is a case-file feature/);
+});
+
+test('Track F: narration links go in { url }; captions_burned names real outputs', () => {
+  const m = footballManifest();
+  (m.shots as Array<Record<string, unknown>>)[1].narration = 'https://x.test/a.wav';
+  assert.match(issueText(Manifest.safeParse(m)), /a link goes in narration: \{ url \}/);
+  assert.match(
+    issueText(Manifest.safeParse(footballManifest({ captions_burned: { fb: false } }))),
+    /captions_burned names output "fb"/,
+  );
+});
+
+test('Track F: case-file needs its case_file block', () => {
+  assert.match(
+    issueText(Manifest.safeParse(footballManifest({ case_file: undefined }))),
+    /manifest.case_file is required/,
+  );
+});

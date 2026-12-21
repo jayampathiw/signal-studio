@@ -254,6 +254,42 @@ export const TimelineScene = z.object({
   // practice (the render engine checks `cuts` first, so this only takes
   // effect on scenes with no `cuts`).
   endCard: EndCardV2.optional(),
+  // Track F (case-file): pinned overlays above the scene (outside any zoom),
+  // the per-shot AI badge text, and a still's Ken Burns preset.
+  aiLabel: z.string().optional(),
+  scorebug: z.record(z.string(), z.unknown()).optional(),
+  lowerThird: z
+    .object({
+      title: z.string(),
+      subtitle: z.string().optional(),
+      fromSec: z.number().optional(),
+      toSec: z.number().optional(),
+    })
+    .optional(),
+  motion: z.enum(['push', 'pull', 'micro_push', 'smash', 'none']).optional(),
+  // Where the scene starts in the whole video, seconds (case-file sets it so
+  // the audio mix and the .srt line up with the picture).
+  startSec: z.number().min(0).optional(),
+});
+
+// Track F: case-file's episode audio, mixed by render-ffmpeg after a muted
+// Remotion render — chapter music beds (crossfaded), an ambience loop and
+// one-shot SFX, all on the whole video's clock.
+export const AudioMix = z.object({
+  segments: z
+    .array(
+      z.object({
+        fromSec: z.number().min(0),
+        toSec: z.number().positive(),
+        path: z.string(),
+        gainDb: z.number(),
+      }),
+    )
+    .default([]),
+  ambience: z.object({ path: z.string(), gainDb: z.number() }).optional(),
+  sfx: z
+    .array(z.object({ path: z.string(), atSec: z.number().min(0), gainDb: z.number() }))
+    .default([]),
 });
 
 export const Timeline = z.object({
@@ -278,6 +314,16 @@ export const Timeline = z.object({
   // render-ffmpeg's last pass: brings the whole mix to this loudness (a
   // finished reel's own audio arrives at whatever level it was made at).
   loudnorm: z.object({ targetLufs: z.number(), maxTruePeakDb: z.number() }).optional(),
+  // Track F additions (all optional; absent = today's behaviour).
+  // false: no spoken-word captions burned into the picture.
+  burnCaptions: z.boolean().optional(),
+  // Render the picture without audio; the worker mixes and muxes `audioMix`.
+  muted: z.boolean().optional(),
+  audioMix: AudioMix.optional(),
+  skin: z.enum(['default', 'football-archive']).optional(),
+  // Wordmark for the intro/outro card (the project's display name).
+  wordmark: z.string().optional(),
+  endScreenSecs: z.number().min(0).optional(),
 });
 
 export type TimelineT = z.infer<typeof Timeline>;
@@ -290,3 +336,4 @@ export type EndCardV2T = z.infer<typeof EndCardV2>;
 export type CaptionWordT = z.infer<typeof CaptionWord>;
 export type HighlightBoxT = z.infer<typeof HighlightBox>;
 export type CaseMetaT = z.infer<typeof CaseMeta>;
+export type AudioMixT = z.infer<typeof AudioMix>;

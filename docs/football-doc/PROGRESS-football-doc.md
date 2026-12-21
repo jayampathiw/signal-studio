@@ -1,0 +1,102 @@
+# PROGRESS — Football documentary pipeline (Track F)
+
+The tracker for upgrading the engine so it can make 8–11 min **16:9 football documentaries** and **9:16 Shorts** for Underdog Football Archive (@UnderdogFootballArchive) with the `case-file` template, plus audio-only **dub mixes** (es/pt/fr) for YouTube Studio. The brief was a 6-phase external plan (Phases 0–5). The build plan, corrected against the code, is summarised below; `docs/refactor/refactor-plan.md` §10 has the one-line summary (Track F).
+
+Last updated: 2026-12-21.
+
+## Rules
+
+- One row per step. Status: `todo` / `doing` / `done` / `blocked`. A step is `done` only with evidence in its note (test names, measured numbers, a PR).
+- Every new manifest/project field is optional. Existing jobs (Policy File case-file, news clips-overlay, carousel) render exactly as before; the one intended change is the Ken Burns fix (D6).
+- One PR per phase into `refactor`, merged on green CI. The engine never names a brand: the skin is `football-archive`, the wordmark comes from the project's `displayName`.
+
+## Decisions (owner, planning session 2026-12-21)
+
+| #   | Decision                                                                                                                                                                                                                                                                                  |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Built in one pass, no pauses: a PR per phase, squash-merged on green CI.                                                                                                                                                                                                                  |
+| D2  | Episode 0 end to end runs locally first. The 10-min benchmark then runs on the prod VM in a one-off container in a quiet window, capped at 3.5 GB RAM (the planned 4 GB DigitalOcean host), `REMOTION_DISALLOW_PARALLEL_ENCODING=true`, concurrency 1–2: wall-clock, peak RSS, temp disk. |
+| D3  | Release `v0.1.25` at the end.                                                                                                                                                                                                                                                             |
+| D4  | Create the `underdog-football-archive` project in the prod engine DB. Test jobs are review-only and never published.                                                                                                                                                                      |
+| D5  | YouTube publisher changes are tested with a fake client. The live private upload and `captions.insert` wait for `YT_*_UFA` credentials with the `youtube.force-ssl` scope (open item).                                                                                                    |
+| D6  | Ken Burns presets follow the longform playbook in both case-file stills and the ffmpeg `stills-kenburns` motion.                                                                                                                                                                          |
+| D7  | Dubs start from the `ss render-dub` CLI and from an MCP `render_dub` tool queued on the worker.                                                                                                                                                                                           |
+| D8  | Loudness tolerance is per project (`qa.lufsTolerance`; unset = today's wide warning). The football project uses 1 LU (hard fail) and a 2 s voiceless warning.                                                                                                                             |
+| D9  | This file + a Track F summary in `refactor-plan.md` + a row in `PROJECT-STATUS.md`.                                                                                                                                                                                                       |
+| D10 | Chunked rendering is built only if the capped benchmark shows single-pass doesn't fit or is too slow.                                                                                                                                                                                     |
+
+## Corrections to the brief (found in the code audit)
+
+1. `audio-mix.ts` isn't idle code, but no worker path reaches it (only `stills-kenburns` with a `musicPlan` the worker never sends). It runs at 44.1 kHz, takes voice from a concatenated video, has no `aformat` on SFX and **no true-peak limiter**; missing SFX keys only warn.
+2. `case-file` has narration only: no music, no loudness pass. Only clips-overlay gets the final loudness pass.
+3. The timeline has no `burnCaptions`; `SceneVisual` is a local type in `CaseFile.tsx`; the manifest's `shot.visual` is untyped.
+4. Output ids are platforms (`fb`/`ig`/`yt`); case-file's aspect ratio is per job. So `captions_burned` is keyed by output id.
+5. QA measures loudness with `loudnorm print_format=json` (not `ebur128`) and only warns beyond ±8 LU, on purpose.
+6. There was no supplied-narration path: sources refuse audio, TTS files stay local, Whisper runs `tiny` with auto language.
+7. The YouTube publisher was Shorts-only (`/shorts/` URL, category 15 "Pets & Animals"), with no paid-placement field, no caption upload.
+8. Remotion is 4.0.525 with no render tuning; R2 uploads read the whole file into memory; the prod VM is 2 vCPU / 8 GB.
+9. The Underdog goldens use `stills-kenburns`/`shorts-916`, and `golden:ffmpeg` re-checks stored references (it doesn't re-render).
+10. The JSON schemas in `docs/schemas/` were stale (last regenerated 2026-10-30).
+
+## Phase 0 — Schema contracts
+
+| Step | Status | Date       | PR   | Evidence                                                                                                                                                                                                                                                                                                                                                 |
+| ---- | ------ | ---------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.1  | done   | 2026-12-21 | #115 | `manifest.v1`: `case_file.skin` / `endScreenSecs` / `clipEndBehavior`, `captions_burned` (per output id), `captions_export_srt`, `youtube{…}`; shot `narration`, `ai_label`, `sfx`, `scorebug`, `lower_third`, `motion`; `audio.music.segments`, `audio.ambience`, `lock_scene_durations`, `trim_silence`. All optional.                                 |
+| 0.2  | done   | 2026-12-21 | #115 | New `tactical.v1` (`TacticalPitchPayload`, `Scorebug`): 105 x 68 m bounds, non-empty paths with rising times, strict objects, zones on the pitch, unique player ids. Manifest checks: a `tacticalPitch` visual is parsed strictly; segments name real shots in order with one source; Track F fields refused off case-file; case-file needs `case_file`. |
+| 0.3  | done   | 2026-12-21 | #115 | `project.v1` `qa.lufsTolerance`, `qa.voicelessWarnSec`; `timeline.v1` `burnCaptions`, `muted`, `audioMix`, `skin`, `wordmark`, `endScreenSecs`, scene `aiLabel`/`scorebug`/`lowerThird`/`motion`/`startSec`.                                                                                                                                             |
+| 0.4  | done   | 2026-12-21 | #115 | `docs/schemas/*.json` regenerated (+ `tactical.v1.json`). Tests: `tactical.v1.test.ts` (5), 7 Track F cases in `manifest.v1.test.ts`, `mcp.test.ts` "create_job dryRun refuses a tactical pitch off the 105 x 68 pitch or out of time order"; all existing schema/example tests unchanged and passing.                                                   |
+
+## Phase 1 — Four-layer audio into case-file
+
+| Step | Status | Date | PR  | Evidence                                                                                                                                                                          |
+| ---- | ------ | ---- | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.1  | todo   |      |     | Stem mixer `mixEpisodeAudio`: 48 kHz `aformat` on every branch, ducking config (`threshold=0.03:ratio=8:attack=20:release=500`), two-pass `loudnorm` + `alimiter`, silence guard. |
+| 1.2  | todo   |      |     | VO stem from per-scene narration at compiled start times.                                                                                                                         |
+| 1.3  | todo   |      |     | case-file compile emits `audioMix` (segments, ambience, SFX on the video clock); clip shortfall check (`freeze`/`error`).                                                         |
+| 1.4  | todo   |      |     | Worker: opt-in mixed path → muted Remotion render, mix, `-c:v copy` mux, `master-audio.m4a` artifact.                                                                             |
+| 1.5  | todo   |      |     | QA: `lufsTolerance` hard fail, `voicelessWarnSec` soft warning.                                                                                                                   |
+| 1.6  | todo   |      |     | 60 s test: 3 shots + 1 SFX + 1 bed → −14 ±1 LUFS, TP ≤ −1, 48 kHz.                                                                                                                |
+
+## Phase 2 — Captions toggle, `.srt`, YouTube publisher
+
+| Step | Status | Date | PR  | Evidence                                                                                                                                                 |
+| ---- | ------ | ---- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2.1  | todo   |      |     | `captions_burned` per output: case-file skips `CaptionLayer`; stills-kenburns `noCaptionScenes`; shorts-916 overlays off.                                |
+| 2.2  | todo   |      |     | `.srt` from script-aligned words (≤ 42 chars/line, ≤ 2 lines, 1.2–5 s, no overlaps), `captions-srt` artifact.                                            |
+| 2.3  | todo   |      |     | YouTube: `containsSyntheticMedia`, `paidProductPlacementDetails`, category, watch vs Shorts URL, `captions.insert` (≤ 20 MiB, 400 units), quota logging. |
+
+## Phase 3 — Supplied narration + locked dubs
+
+| Step | Status | Date | PR  | Evidence                                                                                                                                          |
+| ---- | ------ | ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3.1  | todo   |      |     | `shot.narration` from an upload or a link (`.wav .mp3 .m4a .pcm`, raw L16 24 kHz) → 48 kHz WAV; optional edge-silence trim.                       |
+| 3.2  | todo   |      |     | TTS stage uses supplied narration per shot, Kokoro otherwise; Whisper still runs (language from the project).                                     |
+| 3.3  | todo   |      |     | `master-timings.json` (picture lock) + English VO stems saved.                                                                                    |
+| 3.4  | todo   |      |     | `ss render-dub` + MCP `render_dub`: slot fitting (pad / `atempo` ≤ 1.12 / fail with a trim report), same beds and SFX, `dub-<lang>.m4a` + `.srt`. |
+| 3.5  | todo   |      |     | Dub QA: ±100 ms of the master, loudness, no missing shots.                                                                                        |
+
+## Phase 4 — Remotion football kit
+
+| Step | Status | Date | PR  | Evidence                                                                                                        |
+| ---- | ------ | ---- | --- | --------------------------------------------------------------------------------------------------------------- |
+| 4.1  | todo   |      |     | `football-archive` palette; intro/outro wordmark from the project; end-screen safe zones in the last 15–20 s.   |
+| 4.2  | todo   |      |     | `Scorebug`, `LowerThird`, `AiBadge` as pinned siblings above the zoom layer.                                    |
+| 4.3  | todo   |      |     | `TacticalPitch` (pure SVG, 105 x 68, 16:9 + rotated 9:16): eased players/ball, arrows, zones, labels, scorebug. |
+| 4.4  | todo   |      |     | Ken Burns presets (push ≤ 1.15, pull, micro-push 1.06, smash 1.30 in 1.5 s, eased) in case-file and ffmpeg.     |
+
+## Phase 5 — Benchmark, memory, rollout
+
+| Step | Status | Date | PR  | Evidence                                                                                                                            |
+| ---- | ------ | ---- | --- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 5.1  | todo   |      |     | Render knobs from env (`REMOTION_CONCURRENCY`, `REMOTION_MEDIA_CACHE_BYTES`, `REMOTION_DISALLOW_PARALLEL_ENCODING`, `REMOTION_GL`). |
+| 5.2  | todo   |      |     | R2 multipart upload for large files.                                                                                                |
+| 5.3  | todo   |      |     | Synthetic Episode 0 (~10 min) + 9:16 Short + `es` dub, run locally with the smoke checklist.                                        |
+| 5.4  | todo   |      |     | Prod benchmark in a quiet window (3.5 GB cap): time, peak RSS, temp disk; chunking decision (D10).                                  |
+| 5.5  | todo   |      |     | `underdog-football-archive` project created; review-only prod render; `v0.1.25` released.                                           |
+
+## Open items (owner)
+
+- YouTube OAuth for @UnderdogFootballArchive with the `youtube.force-ssl` scope → `YT_CLIENT_ID_UFA` / `YT_CLIENT_SECRET_UFA` / `YT_REFRESH_TOKEN_UFA` in `deploy.env`; then a private test upload with `captions.insert`, and check **Altered or synthetic content: Yes** in YouTube Studio (`videos.list` may not echo `containsSyntheticMedia`).
+- Dubs are uploaded by hand in YouTube Studio → Languages → Add language → Dub (needs Advanced Features on the channel); the Data API has no dub upload.
+- Render env knobs to add to `deploy.env` once the benchmark settles them.

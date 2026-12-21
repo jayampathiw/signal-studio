@@ -12,6 +12,18 @@
           "type": "string",
           "minLength": 1
         },
+        "displayName": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "refPrefix": {
+          "type": "string"
+        },
         "brand": {
           "type": "object",
           "properties": {
@@ -30,6 +42,12 @@
               "default": []
             },
             "watermark": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "disclosure": {
               "type": "string"
             },
             "musicBeds": {
@@ -139,6 +157,18 @@
             "visionCheck": {
               "type": "boolean",
               "default": false
+            },
+            "maxVoicelessSec": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "lufsTolerance": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "voicelessWarnSec": {
+              "type": "number",
+              "exclusiveMinimum": 0
             }
           },
           "additionalProperties": false,

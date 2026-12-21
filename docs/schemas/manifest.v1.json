@@ -279,12 +279,130 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "fit": {
+                "type": "string",
+                "enum": ["vo", "clip"]
+              },
               "visual": {
                 "type": "object",
                 "additionalProperties": {}
               },
               "episodeRef": {
                 "type": "string"
+              },
+              "narration": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    },
+                    "required": ["url"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "ai_label": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                ]
+              },
+              "sfx": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "atSec": {
+                      "type": "number",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "gainDb": {
+                      "type": "number",
+                      "maximum": 6
+                    }
+                  },
+                  "required": ["key"],
+                  "additionalProperties": false
+                }
+              },
+              "scorebug": {
+                "type": "object",
+                "properties": {
+                  "home": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5
+                  },
+                  "away": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5
+                  },
+                  "score": {
+                    "type": "string",
+                    "pattern": "^\\d{1,2}\\s*[-–]\\s*\\d{1,2}$"
+                  },
+                  "minute": {
+                    "type": "string",
+                    "maxLength": 8
+                  },
+                  "homeColor": {
+                    "type": "string",
+                    "pattern": "^(#[0-9a-fA-F]{3,8}|rgba?\\(\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*(,\\s*[\\d.]+\\s*)?\\))$"
+                  },
+                  "awayColor": {
+                    "$ref": "#/definitions/manifest.v1/properties/shots/items/properties/scorebug/properties/homeColor"
+                  }
+                },
+                "required": ["home", "away", "score"],
+                "additionalProperties": false
+              },
+              "lower_third": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "subtitle": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "fromSec": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "toSec": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+              },
+              "motion": {
+                "type": "string",
+                "enum": ["push", "pull", "micro_push", "smash", "none"]
               }
             },
             "required": ["id"],
@@ -296,7 +414,15 @@
           "type": "object",
           "properties": {
             "mode": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "clips-overlay",
+                "case-file",
+                "stills-kenburns",
+                "shorts-916",
+                "compilation",
+                "carousel"
+              ]
             }
           },
           "required": ["mode"],
@@ -340,6 +466,37 @@
                 "duck": {
                   "type": "boolean",
                   "default": true
+                },
+                "segments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "fromShotId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "toShotId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "mood": {
+                        "type": "string"
+                      },
+                      "kit": {
+                        "type": "string"
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "gain_db": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["fromShotId", "toShotId"],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
                 }
               },
               "additionalProperties": false,
@@ -349,6 +506,28 @@
                 "bed_lufs": -24,
                 "duck": true
               }
+            },
+            "ambience": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "gain_db": {
+                  "type": "number",
+                  "maximum": 0,
+                  "default": -36
+                }
+              },
+              "required": ["key"],
+              "additionalProperties": false
+            },
+            "lock_scene_durations": {
+              "type": "boolean"
+            },
+            "trim_silence": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false,
@@ -382,6 +561,9 @@
             "text": {
               "type": "string",
               "default": "AI visualisation"
+            },
+            "logo": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false,
@@ -491,6 +673,19 @@
             "autoZoom": {
               "type": "boolean",
               "default": true
+            },
+            "skin": {
+              "type": "string",
+              "enum": ["default", "football-archive"]
+            },
+            "endScreenSecs": {
+              "type": "number",
+              "minimum": 15,
+              "maximum": 20
+            },
+            "clipEndBehavior": {
+              "type": "string",
+              "enum": ["freeze", "error"]
             }
           },
           "required": ["caseId"],
@@ -791,6 +986,34 @@
             }
           },
           "required": ["slides", "postCaption"],
+          "additionalProperties": false
+        },
+        "captions_burned": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "captions_export_srt": {
+          "type": "boolean"
+        },
+        "youtube": {
+          "type": "object",
+          "properties": {
+            "containsSyntheticMedia": {
+              "type": "boolean"
+            },
+            "hasPaidProductPlacement": {
+              "type": "boolean"
+            },
+            "uploadCaptionsSrt": {
+              "type": "boolean"
+            },
+            "categoryId": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            }
+          },
           "additionalProperties": false
         }
       },

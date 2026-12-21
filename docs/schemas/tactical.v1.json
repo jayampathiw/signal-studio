@@ -1,0 +1,255 @@
+{
+  "$ref": "#/definitions/tactical.v1",
+  "definitions": {
+    "tactical.v1": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "tacticalPitch"
+        },
+        "orientation": {
+          "type": "string",
+          "enum": ["auto", "horizontal", "vertical"],
+          "default": "auto"
+        },
+        "scorebug": {
+          "type": "object",
+          "properties": {
+            "home": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5
+            },
+            "away": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5
+            },
+            "score": {
+              "type": "string",
+              "pattern": "^\\d{1,2}\\s*[-–]\\s*\\d{1,2}$"
+            },
+            "minute": {
+              "type": "string",
+              "maxLength": 8
+            },
+            "homeColor": {
+              "type": "string",
+              "pattern": "^(#[0-9a-fA-F]{3,8}|rgba?\\(\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*(,\\s*[\\d.]+\\s*)?\\))$"
+            },
+            "awayColor": {
+              "$ref": "#/definitions/tactical.v1/properties/scorebug/properties/homeColor"
+            }
+          },
+          "required": ["home", "away", "score"],
+          "additionalProperties": false
+        },
+        "teams": {
+          "type": "object",
+          "properties": {
+            "home": {
+              "type": "object",
+              "properties": {
+                "color": {
+                  "$ref": "#/definitions/tactical.v1/properties/scorebug/properties/homeColor"
+                },
+                "textColor": {
+                  "$ref": "#/definitions/tactical.v1/properties/scorebug/properties/homeColor",
+                  "default": "#FFFFFF"
+                }
+              },
+              "required": ["color"],
+              "additionalProperties": false
+            },
+            "away": {
+              "$ref": "#/definitions/tactical.v1/properties/teams/properties/home"
+            }
+          },
+          "required": ["home", "away"],
+          "additionalProperties": false
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "team": {
+                "type": "string",
+                "enum": ["home", "away"]
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 24
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 105
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 68
+                    }
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": ["id", "team", "path"],
+            "additionalProperties": false
+          },
+          "maxItems": 22,
+          "default": []
+        },
+        "ball": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path"
+            }
+          },
+          "required": ["path"],
+          "additionalProperties": false
+        },
+        "arrows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": [
+                  {
+                    "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/1"
+                  },
+                  {
+                    "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/2"
+                  }
+                ]
+              },
+              "to": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": [
+                  {
+                    "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/1"
+                  },
+                  {
+                    "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/2"
+                  }
+                ]
+              },
+              "at": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/0",
+                "default": 0
+              },
+              "drawSec": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 10,
+                "default": 0.6
+              },
+              "style": {
+                "type": "string",
+                "enum": ["pass", "run", "shot"],
+                "default": "pass"
+              }
+            },
+            "required": ["from", "to"],
+            "additionalProperties": false
+          },
+          "default": []
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/1"
+              },
+              "y": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/2"
+              },
+              "w": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 105
+              },
+              "h": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 68
+              },
+              "color": {
+                "$ref": "#/definitions/tactical.v1/properties/scorebug/properties/homeColor",
+                "default": "rgba(245,158,11,0.25)"
+              },
+              "at": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/0",
+                "default": 0
+              },
+              "to": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/0"
+              }
+            },
+            "required": ["x", "y", "w", "h"],
+            "additionalProperties": false
+          },
+          "default": []
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "at": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/0",
+                "default": 0
+              },
+              "to": {
+                "$ref": "#/definitions/tactical.v1/properties/players/items/properties/path/items/items/0"
+              }
+            },
+            "required": ["text"],
+            "additionalProperties": false
+          },
+          "default": []
+        }
+      },
+      "required": ["kind", "teams"],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
