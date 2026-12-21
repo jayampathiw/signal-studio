@@ -241,7 +241,7 @@ function treeRssBytes(): number {
     }
   }
   const inTree = (pid: number): boolean => {
-    for (let p = pid, hops = 0; p > 1 && hops < 64; hops++) {
+    for (let p = pid, hops = 0; p > 0 && hops < 64; hops++) {
       if (p === process.pid) return true;
       p = parent.get(p) ?? 0;
     }

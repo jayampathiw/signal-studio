@@ -15,3 +15,8 @@ test('leaves small numbers and decimals alone', () => {
   assert.equal(formatCount(7.1), '7.1');
   assert.equal(formatCount(1500.25), '1,500.25');
 });
+
+test('formatCount: grouping off for a year', () => {
+  assert.equal(formatCount(1998, false), '1998');
+  assert.equal(formatCount(1998), '1,998');
+});
