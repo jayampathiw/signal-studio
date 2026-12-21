@@ -55,10 +55,9 @@ import type { Logger } from '../logger.ts';
  * a live container and the real Supabase `jobs.heartbeat_at` column.
  *
  * **P4.3 addition**: an optional Healthchecks.io "I'm alive" ping,
- * `deps.pingHealthcheck`, fired on the same interval as the reaper (they
- * share `reapIntervalMs` — both are "is this loop still turning over"
- * checks, no reason for two separate timers). `undefined` when
- * `HEALTHCHECKS_PING_URL` isn't set (`deps.ts`'s own real wiring) — this
+ * `deps.pingHealthcheck`, fired at startup and every `healthcheckIntervalMs`
+ * (5 min, the `signal-worker` check's period). `undefined` when neither
+ * `HC_PING_WORKER` nor `HEALTHCHECKS_PING_URL` is set (`deps.ts`'s own real wiring) — this
  * file never constructs a URL or talks HTTP itself, it only calls whatever
  * `deps` hands it, so a worker with no Healthchecks account configured
  * behaves exactly as before, not with a silently-failing ping loop.
@@ -73,7 +72,13 @@ import type { Logger } from '../logger.ts';
  * (`ss desk-sync`'s own command) runs every `deskSyncIntervalMs` (default
  * 1 h, and once at startup), so a reel's 24 h views snapshot lands within
  * an hour of its 24 h mark.
+ *
+ * **Alerts (news step 1.5)**: `deps.checkPageTokens` runs once a day, on the
+ * hourly tick that falls at `TOKEN_CHECK_HOUR_UTC`. The Healthchecks.io ping
+ * runs every `healthcheckIntervalMs` (default 5 min).
  */
+
+export const TOKEN_CHECK_HOUR_UTC = 6;
 
 export type RunMode = 'full' | 'publish';
 
@@ -93,6 +98,7 @@ export type WorkerOptions = {
   reapStaleAfterMs?: number;
   releaseIntervalMs?: number;
   deskSyncIntervalMs?: number;
+  healthcheckIntervalMs?: number;
   shutdownTimeoutMs?: number;
 };
 
@@ -127,6 +133,8 @@ export type WorkerDeps = {
   pingHealthcheck?: () => Promise<void>;
   // News desk post links + views snapshots; omitted without DESK_DATABASE_URL.
   deskSync?: (logger: Logger) => Promise<unknown>;
+  // Daily Facebook page token check; omitted without Telegram credentials.
+  checkPageTokens?: (logger: Logger) => Promise<void>;
   // P4.3 — omitted entirely when no Sentry DSN is configured, same
   // reasoning as `pingHealthcheck` above.
   reportError?: (err: unknown, context?: Record<string, unknown>) => void;
@@ -255,6 +263,22 @@ export async function deskSyncOnce(
   }
 }
 
+// Exported for its own direct test coverage, same reasoning as `reapOnce`.
+export async function hourlyOnce(
+  deps: Pick<WorkerDeps, 'checkPageTokens'>,
+  now: Date,
+  logger: Logger,
+): Promise<void> {
+  if (!deps.checkPageTokens || now.getUTCHours() !== TOKEN_CHECK_HOUR_UTC) return;
+  try {
+    await deps.checkPageTokens(logger);
+  } catch (err) {
+    logger.error('page token check failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export async function workerCommand(
   opts: WorkerOptions,
   deps: WorkerDeps,
@@ -269,6 +293,7 @@ export async function workerCommand(
   const reapStaleAfterMs = opts.reapStaleAfterMs ?? 10 * 60_000;
   const releaseIntervalMs = opts.releaseIntervalMs ?? 60_000;
   const deskSyncIntervalMs = opts.deskSyncIntervalMs ?? 60 * 60_000;
+  const healthcheckIntervalMs = opts.healthcheckIntervalMs ?? 5 * 60_000;
   const shutdownTimeoutMs = opts.shutdownTimeoutMs ?? 5 * 60_000;
   const onSignal =
     deps.onSignal ??
@@ -291,8 +316,15 @@ export async function workerCommand(
   const deskSyncTick = deps.deskSync ? () => void deskSyncOnce(deps.deskSync!, logger) : undefined;
   deskSyncTick?.();
   const deskSyncInterval = deskSyncTick ? setInterval(deskSyncTick, deskSyncIntervalMs) : undefined;
-  const healthcheckInterval = deps.pingHealthcheck
-    ? setInterval(() => void pingHealthcheckOnce(deps.pingHealthcheck!, logger), reapIntervalMs)
+  const healthcheckTick = deps.pingHealthcheck
+    ? () => void pingHealthcheckOnce(deps.pingHealthcheck!, logger)
+    : undefined;
+  healthcheckTick?.();
+  const healthcheckInterval = healthcheckTick
+    ? setInterval(healthcheckTick, healthcheckIntervalMs)
+    : undefined;
+  const hourlyInterval = deps.checkPageTokens
+    ? setInterval(() => void hourlyOnce(deps, new Date(), logger), 60 * 60_000)
     : undefined;
 
   await boss.work(opts.queue, { batchSize: 1 }, async (jobs) => {
@@ -320,6 +352,7 @@ export async function workerCommand(
       if (releaseInterval) clearInterval(releaseInterval);
       if (healthcheckInterval) clearInterval(healthcheckInterval);
       if (deskSyncInterval) clearInterval(deskSyncInterval);
+      if (hourlyInterval) clearInterval(hourlyInterval);
       boss
         .stop({ graceful: true, timeout: shutdownTimeoutMs })
         .then(() => logger.info('worker stopped gracefully'))

@@ -3,10 +3,18 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { FailedPayload } from '@signal-studio/core/state';
 import { createEngineClient } from '@signal-studio/db/client';
-import { ArtifactsRepo, JobsRepo, JobStagesRepo, ProjectsRepo } from '@signal-studio/db/repos';
+import {
+  ArtifactsRepo,
+  JobsRepo,
+  JobStagesRepo,
+  ProjectsRepo,
+  type JobRow,
+} from '@signal-studio/db/repos';
 import { createFasterWhisperCaptionsProvider } from '@signal-studio/providers/captions-faster-whisper';
 import { createReelInsights } from '@signal-studio/providers/facebook-insights';
+import { checkFacebookPage } from '@signal-studio/providers/facebook-page';
 import { createAnthropicProvider } from '@signal-studio/providers/llm-anthropic';
 import { getEngine } from '@signal-studio/render-core/engine';
 import { probeDuration } from '@signal-studio/render-ffmpeg/stills-render';
@@ -22,12 +30,22 @@ import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-st
 import '@signal-studio/render-remotion';
 import '@signal-studio/render-ffmpeg';
 
+import {
+  createDeskSyncWatch,
+  createTelegramSender,
+  formatJobFailed,
+  formatTokenExpiry,
+  pingHealthchecks,
+  runDeskSyncWatched,
+  sendAlertSafely,
+} from './alerts.ts';
 import { deskSyncCommand, type DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
 import type { MusicDeps } from './commands/music.ts';
 import { approvedPublishAt, type RunJobDeps } from './commands/run-job.ts';
 import type { RunLocalDeps } from './commands/run-local.ts';
+import type { TestAlertDeps } from './commands/test-alert.ts';
 import type { UploadDeps } from './commands/upload.ts';
 import type { BossQueue, WorkerDeps } from './commands/worker.ts';
 import { createConfirmDeskPost, createDeskQuery } from './desk.ts';
@@ -163,7 +181,34 @@ export function realRunJobDeps(): RunJobDeps {
     // `qa.visionCheck` set; every other job never touches this at all.
     visionCheck: (localPath: string) => createVisionCheck(createAnthropicProvider())(localPath),
     confirmDeskPost: realConfirmDeskPost(),
+    alertJobFailed: realAlertJobFailed(),
   };
+}
+
+function realSendAlert() {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  return token && chatId ? createTelegramSender(token, chatId) : undefined;
+}
+
+// The page (Facebook credentialRef) and project a job belongs to, for alerts.
+async function jobAlertContext(projectsRepo: ProjectsRepo, job: JobRow) {
+  const project = await projectsRepo.getById(job.project_id).catch(() => null);
+  return {
+    jobId: job.id,
+    projectSlug: project?.slug,
+    pageRef:
+      project?.config.publishTargets.find((t) => t.platform === 'facebook')?.credentialRef ??
+      project?.config.publishTargets[0]?.credentialRef,
+  };
+}
+
+function realAlertJobFailed(): RunJobDeps['alertJobFailed'] {
+  const send = realSendAlert();
+  if (!send) return undefined;
+  const projectsRepo = new ProjectsRepo(createEngineClient());
+  return async (job, failure) =>
+    send(formatJobFailed(await jobAlertContext(projectsRepo, job), failure, new Date()));
 }
 
 function realConfirmDeskPost() {
@@ -255,16 +300,7 @@ export function realDigestDeps(): DigestDeps {
         : undefined,
     sendTelegram:
       telegramToken && telegramChatId
-        ? async (text: string) => {
-            const res = await fetch(`https://api.telegram.org/bot${telegramToken}/sendMessage`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ chat_id: telegramChatId, text }),
-            });
-            if (!res.ok) {
-              throw new Error(`Telegram sendMessage failed (${res.status}): ${await res.text()}`);
-            }
-          }
+        ? createTelegramSender(telegramToken, telegramChatId)
         : undefined,
     sendEmail: smtpHost
       ? async (subject: string, text: string) => {
@@ -288,11 +324,27 @@ export function realDigestDeps(): DigestDeps {
 export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
   const client = createEngineClient();
   const jobsRepo = new JobsRepo(client);
-  const healthchecksUrl = process.env.HEALTHCHECKS_PING_URL;
+  const projectsRepo = new ProjectsRepo(client);
+  const healthchecksUrl = process.env.HC_PING_WORKER || process.env.HEALTHCHECKS_PING_URL;
+  const viewsPingUrl = process.env.HC_PING_VIEWS;
+  const sendAlert = realSendAlert();
+  const deskWatch = createDeskSyncWatch();
   return {
     runJob,
     heartbeat: (jobId: string) => jobsRepo.heartbeat(jobId),
-    reapStaleRunning: (staleBefore: Date) => jobsRepo.reapStaleRunning(staleBefore),
+    async reapStaleRunning(staleBefore: Date) {
+      const reaped = await jobsRepo.reapStaleRunning(staleBefore);
+      for (const job of reaped) {
+        if (!sendAlert || !job.error) continue;
+        const text = formatJobFailed(
+          await jobAlertContext(projectsRepo, job),
+          job.error as FailedPayload,
+          new Date(),
+        );
+        await sendAlertSafely(sendAlert, text, console);
+      }
+      return reaped;
+    },
     async releaseDuePublishes(now: Date) {
       const released: string[] = [];
       for (const job of await jobsRepo.listByStatus('awaiting_publish_time')) {
@@ -321,19 +373,55 @@ export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
     // for this deployment yet) — `workerCommand` skips the whole ping loop
     // in that case rather than starting a timer that would silently do
     // nothing on every tick.
-    pingHealthcheck: healthchecksUrl
-      ? async () => {
-          const res = await fetch(healthchecksUrl);
-          if (!res.ok) {
-            throw new Error(`Healthchecks.io ping failed (${res.status})`);
+    pingHealthcheck: healthchecksUrl ? () => pingHealthchecks(healthchecksUrl) : undefined,
+    reportError: createErrorReporter(process.env.SENTRY_DSN),
+    deskSync: process.env.DESK_DATABASE_URL
+      ? (logger) =>
+          runDeskSyncWatched(
+            () => deskSyncCommand({ days: 8 }, realDeskSyncDeps(), logger),
+            {
+              watch: deskWatch,
+              alert: sendAlert,
+              pingViews: viewsPingUrl ? () => pingHealthchecks(viewsPingUrl) : undefined,
+            },
+            logger,
+          )
+      : undefined,
+    checkPageTokens: sendAlert
+      ? async (logger) => {
+          const now = new Date();
+          for (const pageRef of await facebookPageRefs(projectsRepo)) {
+            const text = formatTokenExpiry(await checkFacebookPage(pageRef), now);
+            await sendAlertSafely(sendAlert, text, logger);
           }
         }
       : undefined,
-    reportError: createErrorReporter(process.env.SENTRY_DSN),
-    deskSync: process.env.DESK_DATABASE_URL
-      ? (logger) => deskSyncCommand({ days: 8 }, realDeskSyncDeps(), logger)
-      : undefined,
   };
+}
+
+export function realTestAlertDeps(): TestAlertDeps {
+  return {
+    sendAlert: realSendAlert(),
+    healthchecks: [
+      {
+        name: 'HC_PING_WORKER',
+        url: process.env.HC_PING_WORKER || process.env.HEALTHCHECKS_PING_URL,
+      },
+      { name: 'HC_PING_VIEWS', url: process.env.HC_PING_VIEWS },
+    ],
+    ping: pingHealthchecks,
+  };
+}
+
+// Every Facebook credentialRef any project posts with.
+async function facebookPageRefs(projectsRepo: ProjectsRepo): Promise<string[]> {
+  const refs = new Set<string>();
+  for (const project of await projectsRepo.listAll()) {
+    for (const t of project.config.publishTargets) {
+      if (t.platform === 'facebook') refs.add(t.credentialRef);
+    }
+  }
+  return [...refs];
 }
 
 export function realMusicDeps(storageProviderId: string): MusicDeps {
