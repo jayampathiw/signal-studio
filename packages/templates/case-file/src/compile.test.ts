@@ -374,3 +374,21 @@ test('burnCaptions false leaves captions out of the picture but keeps the words 
   assert.equal(off.burnCaptions, false);
   assert.deepEqual(off.scenes[0].words, words);
 });
+
+test('a locked scene keeps its master length, and says when new narration overruns it', () => {
+  const warnings: string[] = [];
+  const timeline = compile(
+    baseParams({
+      scenes: [{ id: 'a' }, { id: 'b' }],
+      ...narrated,
+      lockedDurationSec: (id: string) => (id === 'a' ? 1.5 : undefined),
+      onWarning: (m: string) => warnings.push(m),
+    }),
+  );
+  assert.deepEqual(
+    timeline.scenes.map((s) => s.durationSecs),
+    [1.5, 3.333 + 0.5],
+  );
+  assert.equal(timeline.scenes[1].startSec, 1.5);
+  assert.match(warnings[0], /shot "a": narration \(2\.01s\) runs past its locked 1\.50s/);
+});

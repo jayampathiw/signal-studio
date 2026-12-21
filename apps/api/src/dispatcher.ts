@@ -14,6 +14,17 @@ export type DispatchMode = 'full' | 'publish';
 
 export type Dispatcher = {
   dispatch(jobId: string, mode?: DispatchMode): Promise<void>;
+  // Track F: an audio-only dub of a finished job, straight onto the queue;
+  // the job's own status doesn't change. Queue mode only.
+  dispatchDub?(payload: DubDispatch): Promise<void>;
+};
+
+export type DubDispatch = {
+  jobId: string;
+  lang: string;
+  tracks?: Record<string, string>;
+  scripts?: Record<string, string>;
+  trimSilence?: boolean;
 };
 
 export type GithubDispatcherOptions = {
@@ -86,7 +97,10 @@ export type QueueDispatcherOptions = {
   // could silently drift from the worker's own.
   queue: string;
   jobsRepo: JobsRepo;
-  send: (queue: string, data: { jobId: string; mode: DispatchMode }) => Promise<string | null>;
+  send: (
+    queue: string,
+    data: { jobId: string; mode: DispatchMode } | (DubDispatch & { mode: 'dub' }),
+  ) => Promise<string | null>;
 };
 
 export function createQueueDispatcher(opts: QueueDispatcherOptions): Dispatcher {
@@ -101,6 +115,14 @@ export function createQueueDispatcher(opts: QueueDispatcherOptions): Dispatcher 
       if (messageId === null) {
         throw new DispatchError(
           `queue dispatch failed for job "${jobId}": pg-boss send() returned null (queue "${opts.queue}" may not exist — has ss worker created it?)`,
+        );
+      }
+    },
+    async dispatchDub(payload: DubDispatch): Promise<void> {
+      const messageId = await opts.send(opts.queue, { ...payload, mode: 'dub' });
+      if (messageId === null) {
+        throw new DispatchError(
+          `queue dispatch failed for the ${payload.lang} dub of job "${payload.jobId}": pg-boss send() returned null`,
         );
       }
     },

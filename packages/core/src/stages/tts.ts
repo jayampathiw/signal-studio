@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -32,6 +32,10 @@ export type TtsStageOptions = {
   synthesise: TtsSynthesiser;
   voice: string;
   speed: number;
+  // Track F: shot id → narration supplied for that shot (already a local
+  // WAV), used instead of synthesising; `measure` times it.
+  supplied?: Record<string, string>;
+  measure?: (wavPath: string) => Promise<number>;
 };
 
 type TtsShot = { id: string; voiceover_text?: string };
@@ -40,11 +44,12 @@ export function createTtsStage(opts: TtsStageOptions): StageDefinition {
   return {
     name: 'tts',
     inputsHash(job) {
-      const fingerprint = getShots(job).map((s) => ({
-        text: s.voiceover_text ?? null,
-        voice: opts.voice,
-        speed: opts.speed,
-      }));
+      const fingerprint = getShots(job).map((s) => {
+        const supplied = opts.supplied?.[s.id];
+        return supplied
+          ? { supplied: createHash('sha256').update(readFileSync(supplied)).digest('hex') }
+          : { text: s.voiceover_text ?? null, voice: opts.voice, speed: opts.speed };
+      });
       return createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex').slice(0, 16);
     },
     // P4.1 addition — same real bug `assets.ts`'s own `verifySkip` fixes,
@@ -53,7 +58,7 @@ export function createTtsStage(opts: TtsStageOptions): StageDefinition {
       const workDir = getWorkDir(ctx.job);
       const shots = getShots(ctx.job);
       for (const shot of shots) {
-        if (!shot.voiceover_text) continue;
+        if (!shot.voiceover_text && !opts.supplied?.[shot.id]) continue;
         if (!existsSync(path.join(workDir, 'vo', `${shot.id}.wav`))) return false;
       }
       return true;
@@ -71,9 +76,16 @@ export function createTtsStage(opts: TtsStageOptions): StageDefinition {
         // Not every shot has narration (e.g. a pure-visual beat) — silently
         // skipping those, same as `blbl.v1.ts`'s adapter treats a shot with
         // no `voiceover_text` as legitimately VO-less, not an error.
+        const outFile = path.join(voDir, `${shot.id}.wav`);
+        const supplied = opts.supplied?.[shot.id];
+        if (supplied) {
+          if (!opts.measure) throw new Error('tts stage: supplied narration needs `measure`');
+          await copyFile(supplied, outFile);
+          durations[shot.id] = await opts.measure(outFile);
+          continue;
+        }
         if (!shot.voiceover_text) continue;
 
-        const outFile = path.join(voDir, `${shot.id}.wav`);
         const { wavPath, durationSec } = await opts.synthesise({
           text: shot.voiceover_text,
           voice: opts.voice,

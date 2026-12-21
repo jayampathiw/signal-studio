@@ -23,9 +23,10 @@ export function createFasterWhisperCaptionsProvider(opts?: {
     opts?.scriptPath ?? path.resolve(import.meta.dirname, '../../media/captions_faster_whisper.py');
 
   return {
-    async wordTimings({ wavPath, hintText }): Promise<WordTimingT[]> {
+    async wordTimings({ wavPath, hintText, language }): Promise<WordTimingT[]> {
       const args = [scriptPath, wavPath];
-      if (hintText) args.push(hintText);
+      if (hintText || language) args.push(hintText ?? '');
+      if (language) args.push(language);
       const { stdout } = await execFileAsync('python3', args, { maxBuffer: 10 * 1024 * 1024 });
       return JSON.parse(stdout) as WordTimingT[];
     },

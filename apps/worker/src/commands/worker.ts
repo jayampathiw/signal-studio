@@ -83,8 +83,17 @@ export const TOKEN_CHECK_HOUR_UTC = 6;
 export type RunMode = 'full' | 'publish';
 
 // `mode` is set by apps/api's queue dispatcher; payloads queued before it
-// existed have none and run in full.
-export type JobPayload = { jobId: string; mode?: RunMode };
+// existed have none and run in full. `dub` (Track F, MCP render_dub) makes
+// an audio-only dub of a finished job; the job's own status doesn't change.
+export type DubPayload = {
+  jobId: string;
+  mode: 'dub';
+  lang: string;
+  tracks?: Record<string, string>;
+  scripts?: Record<string, string>;
+  trimSilence?: boolean;
+};
+export type JobPayload = { jobId: string; mode?: RunMode } | DubPayload;
 
 export type WorkerOptions = {
   queue: string;
@@ -117,6 +126,7 @@ export type BossQueue = {
 
 export type WorkerDeps = {
   runJob: (jobId: string, mode: RunMode) => Promise<void>;
+  runDub?: (payload: DubPayload) => Promise<void>;
   heartbeat: (jobId: string) => Promise<void>;
   reapStaleRunning: (staleBefore: Date) => Promise<Array<{ id: string }>>;
   // Jobs at `awaiting_publish_time` whose publish time has passed, moved to
@@ -142,10 +152,11 @@ export type WorkerDeps = {
 
 export async function handleJob(
   payload: JobPayload,
-  deps: Pick<WorkerDeps, 'runJob' | 'heartbeat' | 'reportError'>,
+  deps: Pick<WorkerDeps, 'runJob' | 'runDub' | 'heartbeat' | 'reportError'>,
   logger: Logger,
   heartbeatIntervalMs = 30_000,
 ): Promise<void> {
+  if (payload.mode === 'dub') return handleDub(payload, deps, logger);
   const mode: RunMode = payload.mode === 'publish' ? 'publish' : 'full';
   logger.info('picked up job from queue', { jobId: payload.jobId, mode });
 
@@ -185,6 +196,30 @@ export async function handleJob(
     throw err; // let pg-boss's own retry/dead-letter policy decide what happens next
   } finally {
     clearInterval(interval);
+  }
+}
+
+// A dub never touches the job's status, so it gets no heartbeat; a failure
+// that would fail again (no picture lock, a read too long) isn't retried.
+async function handleDub(
+  payload: DubPayload,
+  deps: Pick<WorkerDeps, 'runDub' | 'reportError'>,
+  logger: Logger,
+): Promise<void> {
+  logger.info('picked up dub from queue', { jobId: payload.jobId, lang: payload.lang });
+  if (!deps.runDub) throw new Error('worker: this worker has no dub support');
+  try {
+    await deps.runDub(payload);
+  } catch (err) {
+    const { retryable } = toFailedPayload(err, 'dub');
+    logger.error('dub failed', {
+      jobId: payload.jobId,
+      lang: payload.lang,
+      error: err instanceof Error ? err.message : String(err),
+      retryable,
+    });
+    deps.reportError?.(err, { jobId: payload.jobId, lang: payload.lang });
+    if (retryable) throw err;
   }
 }
 

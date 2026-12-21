@@ -62,7 +62,16 @@ export type JobMedia = {
   videos: Array<{ outputId: string; url: string }>;
   proofs: Array<{ shotId: string; url: string; page?: number }>;
   posts: Array<{ platform: string; url: string; scheduledFor?: string }>;
+  // Track F, only present when the job has them: timed .srt files (per
+  // output, and per dub language), and the master / dub audio tracks.
+  captions?: Array<{ outputId?: string; lang: string; url: string }>;
+  audio?: Array<{ kind: 'master' | 'dub'; outputId?: string; lang?: string; url: string }>;
 };
+
+// Newest row per `key`, so a rerun replaces its earlier file in the list.
+function upsert<T>(list: T[] | undefined, item: T, same: (a: T) => boolean): T[] {
+  return [...(list ?? []).filter((x) => !same(x)), item];
+}
 
 export function summarizeMedia(artifacts: ArtifactRow[]): JobMedia {
   const sorted = [...artifacts].sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -86,6 +95,26 @@ export function summarizeMedia(artifacts: ArtifactRow[]): JobMedia {
         url: a.url,
         ...(typeof meta.scheduledFor === 'string' && { scheduledFor: meta.scheduledFor }),
       });
+    } else if (a.kind === 'captions-srt' || a.kind === 'dub-srt') {
+      const item =
+        a.kind === 'captions-srt'
+          ? { outputId: String(meta.outputId ?? ''), lang: String(meta.language ?? ''), url: a.url }
+          : { lang: String(meta.lang ?? ''), url: a.url };
+      media.captions = upsert(
+        media.captions,
+        item,
+        (c) => c.lang === item.lang && c.outputId === item.outputId,
+      );
+    } else if (a.kind === 'audio-master' || a.kind === 'dub-audio') {
+      const item =
+        a.kind === 'audio-master'
+          ? { kind: 'master' as const, outputId: String(meta.outputId ?? ''), url: a.url }
+          : { kind: 'dub' as const, lang: String(meta.lang ?? ''), url: a.url };
+      media.audio = upsert(
+        media.audio,
+        item,
+        (x) => x.kind === item.kind && x.outputId === item.outputId && x.lang === item.lang,
+      );
     }
   }
   return media;

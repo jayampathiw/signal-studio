@@ -3,10 +3,11 @@ import { parseFlags, requireFlag } from './args.ts';
 import { deskSyncCommand } from './commands/desk-sync.ts';
 import { digestCommand } from './commands/digest.ts';
 import { markFailedCommand } from './commands/mark-failed.ts';
-import { testAlertCommand } from './commands/test-alert.ts';
 import { musicListCommand, musicSyncCommand } from './commands/music.ts';
+import { renderDubCommand } from './commands/render-dub.ts';
 import { runJob } from './commands/run-job.ts';
 import { runLocal } from './commands/run-local.ts';
+import { testAlertCommand } from './commands/test-alert.ts';
 import { uploadCommand } from './commands/upload.ts';
 import { validateCommand } from './commands/validate.ts';
 import { workerCommand } from './commands/worker.ts';
@@ -15,6 +16,7 @@ import {
   realDeskSyncDeps,
   realDigestDeps,
   realMarkFailedDeps,
+  realRenderDubDeps,
   realTestAlertDeps,
   realMusicDeps,
   realRunJobDeps,
@@ -116,7 +118,16 @@ async function main(): Promise<number> {
           releaseIntervalMs: num('release-interval-ms'),
           shutdownTimeoutMs: num('shutdown-timeout-ms'),
         },
-        realWorkerDeps((jobId, mode) => runJob({ jobId, mode }, jobDeps, logger)),
+        realWorkerDeps(
+          (jobId, mode) => runJob({ jobId, mode }, jobDeps, logger),
+          async ({ jobId, lang, tracks, scripts, trimSilence }) => {
+            await renderDubCommand(
+              { jobId, lang, tracks, scripts, trimSilence },
+              realRenderDubDeps(),
+              logger,
+            );
+          },
+        ),
         logger,
       );
       return 0;
@@ -132,6 +143,20 @@ async function main(): Promise<number> {
       if (!Number.isFinite(days) || days <= 0) throw new Error('--days must be a positive number');
       const result = await deskSyncCommand({ days }, realDeskSyncDeps(), logger);
       return result.failed.length > 0 ? 1 : 0;
+    }
+
+    case 'render-dub': {
+      const result = await renderDubCommand(
+        {
+          jobId: requireFlag(flags, 'job'),
+          lang: requireFlag(flags, 'lang'),
+          trimSilence: flags['trim-silence'] === true,
+        },
+        realRenderDubDeps(),
+        logger,
+      );
+      logger.info('dub ready', { ...result });
+      return 0;
     }
 
     case 'test-alert': {
@@ -194,6 +219,7 @@ async function main(): Promise<number> {
           'digest',
           'desk-sync [--days 8]',
           'test-alert',
+          'render-dub --job <id> --lang <es|pt|fr> [--trim-silence]',
           'mark-failed',
           'music sync|list',
         ],

@@ -157,3 +157,58 @@ test('P4.1: verifySkip only checks shots that actually have voiceover_text', asy
     assert.equal(stillValid, true);
   });
 });
+
+test('tts stage: supplied narration replaces Kokoro for its shot; other shots still synthesise', async () => {
+  await withTmpDir(async (dir) => {
+    const supplied = path.join(dir, 'ai-studio-s1.wav');
+    await writeFile(supplied, 'ai-studio-read');
+    const calls: string[] = [];
+    const synthesise: TtsSynthesiser = async ({ text }) => {
+      calls.push(text);
+      const wavPath = path.join(dir, `kokoro-${calls.length}.wav`);
+      await writeFile(wavPath, 'kokoro');
+      return { wavPath, durationSec: 2 };
+    };
+    const stage = createTtsStage({
+      synthesise,
+      voice: 'bm_george',
+      speed: 1,
+      supplied: { s1: supplied },
+      measure: async () => 7.25,
+    });
+    const runner = new StageRunner(makeFakeStore());
+    runner.register(stage);
+    const shots = [
+      { id: 's1', voiceover_text: 'Read by AI Studio, not Kokoro.' },
+      { id: 's2', voiceover_text: 'Kokoro reads this one.' },
+      { id: 's3' },
+    ];
+    const outputs = await runner.run(job(dir, shots));
+    assert.deepEqual((outputs.get('tts:') as { durations: Record<string, number> }).durations, {
+      s1: 7.25,
+      s2: 2,
+    });
+    assert.deepEqual(calls, ['Kokoro reads this one.']);
+    assert.equal(await readFile(path.join(dir, 'vo', 's1.wav'), 'utf8'), 'ai-studio-read');
+  });
+});
+
+test('tts stage: a changed supplied file re-runs the stage (content hash, not the path)', async () => {
+  await withTmpDir(async (dir) => {
+    const supplied = path.join(dir, 'read.wav');
+    await writeFile(supplied, 'take-1');
+    const opts = {
+      synthesise: (async () => {
+        throw new Error('not used');
+      }) as TtsSynthesiser,
+      voice: 'v',
+      speed: 1,
+      supplied: { s1: supplied },
+      measure: async () => 1,
+    };
+    const shots = [{ id: 's1' }];
+    const first = createTtsStage(opts).inputsHash(job(dir, shots));
+    await writeFile(supplied, 'take-2');
+    assert.notEqual(createTtsStage(opts).inputsHash(job(dir, shots)), first);
+  });
+});

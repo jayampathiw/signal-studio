@@ -18,7 +18,7 @@ import { checkFacebookPage } from '@signal-studio/providers/facebook-page';
 import { createAnthropicProvider } from '@signal-studio/providers/llm-anthropic';
 import { getEngine } from '@signal-studio/render-core/engine';
 import { fetchKitFiles } from '@signal-studio/render-ffmpeg/audio-mix';
-import { measureLoudness } from '@signal-studio/render-ffmpeg/episode-mix';
+import { measureLoudness, mixEpisodeAudio } from '@signal-studio/render-ffmpeg/episode-mix';
 import { probeDuration } from '@signal-studio/render-ffmpeg/stills-render';
 import { renderCarouselStills } from '@signal-studio/render-remotion/render-stills';
 import { compile as compileCarousel } from '@signal-studio/template-carousel/compile';
@@ -45,6 +45,7 @@ import { deskSyncCommand, type DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
 import type { MusicDeps } from './commands/music.ts';
+import type { RenderDubDeps } from './commands/render-dub.ts';
 import { approvedPublishAt, type RunJobDeps } from './commands/run-job.ts';
 import type { RunLocalDeps } from './commands/run-local.ts';
 import type { TestAlertDeps } from './commands/test-alert.ts';
@@ -325,7 +326,10 @@ export function realDigestDeps(): DigestDeps {
   };
 }
 
-export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
+export function realWorkerDeps(
+  runJob: WorkerDeps['runJob'],
+  runDub?: WorkerDeps['runDub'],
+): WorkerDeps {
   const client = createEngineClient();
   const jobsRepo = new JobsRepo(client);
   const projectsRepo = new ProjectsRepo(client);
@@ -335,6 +339,7 @@ export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
   const deskWatch = createDeskSyncWatch();
   return {
     runJob,
+    runDub,
     heartbeat: (jobId: string) => jobsRepo.heartbeat(jobId),
     async reapStaleRunning(staleBefore: Date) {
       const reaped = await jobsRepo.reapStaleRunning(staleBefore);
@@ -400,6 +405,22 @@ export function realWorkerDeps(runJob: WorkerDeps['runJob']): WorkerDeps {
           }
         }
       : undefined,
+  };
+}
+
+export function realRenderDubDeps(): RenderDubDeps {
+  const client = createEngineClient();
+  return {
+    jobsRepo: new JobsRepo(client),
+    projectsRepo: new ProjectsRepo(client),
+    createArtifactsRepo: (orgId: string) => new ArtifactsRepo(client, orgId),
+    createStorage: createStorageProviderFor,
+    fetchFn: fetch,
+    fetchKitFiles,
+    audioDurationSec,
+    mixEpisodeAudio,
+    measureLoudness,
+    wordTimings: createFasterWhisperCaptionsProvider().wordTimings,
   };
 }
 

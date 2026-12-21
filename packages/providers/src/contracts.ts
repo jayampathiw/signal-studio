@@ -63,7 +63,12 @@ export const WordTiming = z.object({
 export type WordTimingT = z.infer<typeof WordTiming>;
 
 export interface CaptionsProvider {
-  wordTimings(args: { wavPath: string; hintText?: string }): Promise<WordTimingT[]>;
+  // `language` (ISO 639-1) pins Whisper's language; otherwise it's detected.
+  wordTimings(args: {
+    wavPath: string;
+    hintText?: string;
+    language?: string;
+  }): Promise<WordTimingT[]>;
 }
 
 // ---- Image ----

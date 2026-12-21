@@ -133,6 +133,9 @@ export type CaseFileCompileParams = {
   // Track F: false leaves spoken captions out of the picture (the words stay
   // on the timeline for the .srt).
   burnCaptions?: boolean;
+  // Track F picture lock: a scene's length from the master render, used
+  // instead of its narration's (dubs are cut against these lengths).
+  lockedDurationSec?: (sceneId: string) => number | undefined;
 };
 
 export class CaseFileCompileError extends Error {}
@@ -236,9 +239,16 @@ export function compile(params: CaseFileCompileParams): TimelineT {
     const narrationPath = params.findNarrationPath(scene.id);
     const hasNarration = narrationPath != null;
     const voDur = hasNarration ? params.narrationDurationSec(scene.id) : 0;
-    const durationSecs = hasNarration
+    const measuredSecs = hasNarration
       ? voDur + TAIL_PADDING_SECS + (scene.holdExtraSecs ?? 0)
       : (scene.durationSecs ?? 3);
+    const lockedSecs = params.lockedDurationSec?.(scene.id);
+    const durationSecs = lockedSecs ?? measuredSecs;
+    if (lockedSecs !== undefined && voDur > lockedSecs) {
+      params.onWarning?.(
+        `shot "${scene.id}": narration (${voDur.toFixed(2)}s) runs past its locked ${lockedSecs.toFixed(2)}s`,
+      );
+    }
 
     const startSec = startFrame / CASE_FILE_FPS;
     startFrame += Math.max(1, Math.round(durationSecs * CASE_FILE_FPS));
