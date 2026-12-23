@@ -188,4 +188,9 @@ FROM prewarm AS final
 # `validate`, since packages/core deliberately can't depend on
 # @signal-studio/db/providers/render/templates. `ss validate` itself is
 # unchanged behavior either way.
+# `ss` on the PATH too, so commands run in a live container read like the
+# docs: `docker exec signal-studio-worker-1 ss test-alert` (an exec skips the
+# ENTRYPOINT). The image has no iproute2, so nothing else is called `ss`.
+RUN printf '#!/bin/sh\nexec node --experimental-strip-types /repo/apps/worker/src/cli.ts "$@"\n' > /usr/local/bin/ss \
+  && chmod +x /usr/local/bin/ss
 ENTRYPOINT ["node", "--experimental-strip-types", "apps/worker/src/cli.ts"]
