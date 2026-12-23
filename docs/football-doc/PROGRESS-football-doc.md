@@ -97,11 +97,10 @@ Last updated: 2026-12-21.
 
 ## Open items (owner)
 
-- **Reconnect the claude.ai connector**: its cached tool schemas predate v0.1.25 (its `create_job` refuses the new fields; `render_dub` isn't listed).
+- ~~Reconnect the claude.ai connector~~ — done by 2026-12-23 (the connector lists `render_dub`, `cancel_job`, `delete_job`).
 - **Host size**: a 10-min episode needs ~1.5 h and all of a 4 GB host at concurrency 1; keep 8 GB (or accept the edge) before the DigitalOcean move.
-- Add the four render settings above to `deploy.env` (unset today = Remotion's defaults, which ran out of memory under a 3.5 GB cap).
-- Review job `99948e83` (`underdog-football-archive`) is waiting at `final_review`: watch it, then cancel + delete it.
+- ~~Add the four render settings to `deploy.env`~~ — done 2026-12-23: `REMOTION_CONCURRENCY=1`, `REMOTION_MEDIA_CACHE_BYTES=536870912`, `REMOTION_CHUNK_FRAMES=1800`, `REMOTION_DISALLOW_PARALLEL_ENCODING=true` (backup `deploy.env.bak-2026-12-23`), worker restarted with no job active.
+- ~~Review job `99948e83`~~ — cancelled and deleted 2026-12-23 (never posted; its R2 files under `jobs/99948e83-…/` remain).
 
 - YouTube OAuth for @UnderdogFootballArchive with the `youtube.force-ssl` scope → `YT_CLIENT_ID_UFA` / `YT_CLIENT_SECRET_UFA` / `YT_REFRESH_TOKEN_UFA` in `deploy.env`; then a private test upload with `captions.insert`, and check **Altered or synthetic content: Yes** in YouTube Studio (`videos.list` may not echo `containsSyntheticMedia`).
 - Dubs are uploaded by hand in YouTube Studio → Languages → Add language → Dub (needs Advanced Features on the channel); the Data API has no dub upload.
-- Render env knobs to add to `deploy.env` once the benchmark settles them.
