@@ -58,7 +58,7 @@ export function createFacebookCarouselPublishProvider(opts?: {
         });
         const res = await fetchFn(`${FB_API}/${pageId}/photos`, { method: 'POST', body: params });
         if (!res.ok) {
-          throw await facebookApiError(`Facebook carousel photo upload of "${imageUrl}"`, res);
+          throw await facebookApiError('Facebook carousel photo upload', res);
         }
         const data = (await res.json()) as { id: string };
         mediaFbids.push(data.id);
