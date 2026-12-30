@@ -39,9 +39,9 @@ before(async () => {
   await pool.query(`create schema auth; create table auth.users (id uuid primary key);
     create function auth.uid() returns uuid language sql as 'select null::uuid';
     create function auth.jwt() returns jsonb language sql as 'select null::jsonb'`);
-  // engine_cron needs pg_cron, pg_net and Vault, which only Supabase has.
+  // These need pg_cron, pg_net and Vault, which only Supabase has.
   const files = (await readdir(MIGRATIONS)).filter(
-    (f) => f.endsWith('.sql') && !f.endsWith('_engine_cron.sql'),
+    (f) => f.endsWith('.sql') && !/_(engine_cron|pg_net_schema)\.sql$/.test(f),
   );
   for (const file of files.sort()) {
     await pool.query(await readFile(new URL(file, MIGRATIONS), 'utf8'));
