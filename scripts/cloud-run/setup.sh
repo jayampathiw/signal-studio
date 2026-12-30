@@ -4,15 +4,16 @@
 #
 #   PROJECT=<id> ./scripts/cloud-run/setup.sh base            APIs, accounts, registry, secret
 #   PROJECT=<id> ./scripts/cloud-run/setup.sh secret <file>   new version of the settings file
-#   PROJECT=<id> ./scripts/cloud-run/setup.sh image <source>  copy an image to the registry
 #   PROJECT=<id> ./scripts/cloud-run/setup.sh deploy <tag>    the jobs and the API service
 #   PROJECT=<id> ./scripts/cloud-run/setup.sh github <owner/repo>  let v* tags deploy
 set -euo pipefail
 
 PROJECT=${PROJECT:?set PROJECT to the Google Cloud project id}
 REGION=${REGION:-asia-south1}
-REGISTRY="$REGION-docker.pkg.dev/$PROJECT/engine"
-IMAGE="$REGISTRY/signal-studio-worker"
+OWNER=${OWNER:-jayampathiw}
+# A pull-through copy of ghcr.io: Google fetches the public release image
+# itself, so nothing is copied from here.
+IMAGE="$REGION-docker.pkg.dev/$PROJECT/ghcr/$OWNER/signal-studio-worker"
 API_SA="ss-api@$PROJECT.iam.gserviceaccount.com"
 JOB_SA="ss-job@$PROJECT.iam.gserviceaccount.com"
 DEPLOY_SA="ss-deploy@$PROJECT.iam.gserviceaccount.com"
@@ -32,8 +33,9 @@ base() {
   g services enable run.googleapis.com artifactregistry.googleapis.com \
     secretmanager.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
 
-  exists g artifacts repositories describe engine --location "$REGION" ||
-    g artifacts repositories create engine --location "$REGION" --repository-format docker
+  exists g artifacts repositories describe ghcr --location "$REGION" ||
+    g artifacts repositories create ghcr --location "$REGION" --repository-format docker \
+      --mode remote-repository --remote-docker-repo https://ghcr.io
   local policy
   policy=$(mktemp)
   cat >"$policy" <<'JSON'
@@ -42,7 +44,7 @@ base() {
   {"name": "delete-older", "action": {"type": "Delete"}, "condition": {"tagState": "any", "olderThan": "1d"}}
 ]
 JSON
-  g artifacts repositories set-cleanup-policies engine --location "$REGION" \
+  g artifacts repositories set-cleanup-policies ghcr --location "$REGION" \
     --policy "$policy" --no-dry-run >/dev/null
   rm "$policy"
 
@@ -73,19 +75,13 @@ secret() {
   done
 }
 
-image() {
-  local source=${1:?source image, e.g. ghcr.io/<owner>/signal-studio-worker:prod}
-  local tag=${source##*:}
-  gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-  docker buildx imagetools create --tag "$IMAGE:$tag" "$source"
-}
-
 job() {
-  local name=$1 cpu=$2 memory=$3 timeout=$4 tag=$5
+  local name=$1 cpu=$2 memory=$3 timeout=$4 tabs=$5 tag=$6
   # The queue does its own retries, so Cloud Run must not.
   g run jobs deploy "$name" --region "$REGION" --image "$IMAGE:$tag" \
     --service-account "$JOB_SA" --cpu "$cpu" --memory "$memory" --task-timeout "$timeout" \
     --max-retries 0 --tasks 1 --set-secrets "$ENV_FILE=$SECRET:latest" \
+    --set-env-vars "REMOTION_CONCURRENCY=$tabs" \
     --command "node,--env-file=$ENV_FILE,--experimental-strip-types,apps/worker/src/cli.ts" \
     --args test-alert
   g run jobs add-iam-policy-binding "$name" --region "$REGION" \
@@ -94,9 +90,9 @@ job() {
 
 deploy() {
   local tag=${1:?image tag}
-  job ss-render 2 8Gi 1h "$tag"
-  job ss-render-long 4 16Gi 6h "$tag"
-  job ss-publish 1 2Gi 15m "$tag"
+  job ss-render 2 8Gi 1h 1 "$tag"
+  job ss-render-long 4 16Gi 6h 3 "$tag"
+  job ss-publish 1 2Gi 15m 1 "$tag"
   # Public address: every route checks an API key, a login or the tick secret.
   g run deploy ss-api --region "$REGION" --image "$IMAGE:$tag" --service-account "$API_SA" \
     --cpu 1 --memory 1Gi --min-instances 0 --max-instances 2 --concurrency 20 --timeout 120 \
@@ -122,8 +118,8 @@ github() {
   g iam service-accounts add-iam-policy-binding "$DEPLOY_SA" \
     --role roles/iam.workloadIdentityUser \
     --member "principalSet://iam.googleapis.com/$pool/attribute.repository/$repo" >/dev/null
-  g artifacts repositories add-iam-policy-binding engine --location "$REGION" \
-    --member "serviceAccount:$DEPLOY_SA" --role roles/artifactregistry.writer >/dev/null
+  g artifacts repositories add-iam-policy-binding ghcr --location "$REGION" \
+    --member "serviceAccount:$DEPLOY_SA" --role roles/artifactregistry.reader >/dev/null
   for sa in "$API_SA" "$JOB_SA"; do
     g iam service-accounts add-iam-policy-binding "$sa" \
       --member "serviceAccount:$DEPLOY_SA" --role roles/iam.serviceAccountUser >/dev/null
@@ -140,9 +136,9 @@ github() {
   echo "  GCP_WIF_PROVIDER  $pool/providers/tags"
 }
 
-command=${1:?base | secret | image | deploy | github}
+command=${1:?base | secret | deploy | github}
 shift
 case $command in
-  base | secret | image | deploy | github) "$command" "$@" ;;
+  base | secret | deploy | github) "$command" "$@" ;;
   *) echo "unknown command: $command" >&2; exit 1 ;;
 esac
