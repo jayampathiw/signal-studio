@@ -2,6 +2,9 @@ import type { ManifestT } from '@signal-studio/core/schemas';
 import type { FailedPayload, JobStatus } from '@signal-studio/core/state';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+// Which system runs a job; see the jobs_runner migration.
+export type JobRunner = 'vm' | 'cloudrun';
+
 export type JobRow = {
   id: string;
   org_id: string;
@@ -14,6 +17,7 @@ export type JobRow = {
   // while a job is actively processing. Null until the first heartbeat.
   heartbeat_at: string | null;
   error: FailedPayload | null;
+  runner: JobRunner;
 };
 
 export class JobsRepo {
@@ -82,8 +86,9 @@ export class JobsRepo {
   }
 
   // Across every org — the worker's own service-role scans only.
-  async listByStatus(status: JobStatus): Promise<JobRow[]> {
-    const { data, error } = await this.client.from('jobs').select().eq('status', status);
+  async listByStatus(status: JobStatus, runner?: JobRunner): Promise<JobRow[]> {
+    const query = this.client.from('jobs').select().eq('status', status);
+    const { data, error } = await (runner ? query.eq('runner', runner) : query);
     if (error) throw new Error(`JobsRepo.listByStatus: ${error.message}`);
     return data as JobRow[];
   }
@@ -154,7 +159,7 @@ export class JobsRepo {
   // stale, and reaping it on that technicality would be a false positive,
   // not a real hang. Returns the reaped rows so the caller can log exactly
   // which jobs it touched, not just a count.
-  async reapStaleRunning(staleBefore: Date): Promise<JobRow[]> {
+  async reapStaleRunning(staleBefore: Date, runner: JobRunner): Promise<JobRow[]> {
     const { data, error } = await this.client
       .from('jobs')
       .update({
@@ -167,6 +172,7 @@ export class JobsRepo {
         } satisfies FailedPayload,
       })
       .eq('status', 'running')
+      .eq('runner', runner)
       .not('heartbeat_at', 'is', null)
       .lt('heartbeat_at', staleBefore.toISOString())
       .select();

@@ -343,7 +343,7 @@ export function realWorkerDeps(
     runDub,
     heartbeat: (jobId: string) => jobsRepo.heartbeat(jobId),
     async reapStaleRunning(staleBefore: Date) {
-      const reaped = await jobsRepo.reapStaleRunning(staleBefore);
+      const reaped = await jobsRepo.reapStaleRunning(staleBefore, 'vm');
       for (const job of reaped) {
         if (!sendAlert || !job.error) continue;
         const text = formatJobFailed(
@@ -357,7 +357,7 @@ export function realWorkerDeps(
     },
     async releaseDuePublishes(now: Date) {
       const released: string[] = [];
-      for (const job of await jobsRepo.listByStatus('awaiting_publish_time')) {
+      for (const job of await jobsRepo.listByStatus('awaiting_publish_time', 'vm')) {
         const artifacts = await new ArtifactsRepo(client, job.org_id).listForJob(job.id);
         const publishAt = approvedPublishAt(artifacts);
         if (publishAt && Date.parse(publishAt) > now.getTime()) continue;
