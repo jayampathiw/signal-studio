@@ -1,4 +1,5 @@
 import type { CarouselPublishProvider, PublishResultT } from './contracts.ts';
+import { facebookApiError } from './publish-facebook.ts';
 
 const FB_API = 'https://graph.facebook.com/v22.0';
 
@@ -57,9 +58,7 @@ export function createFacebookCarouselPublishProvider(opts?: {
         });
         const res = await fetchFn(`${FB_API}/${pageId}/photos`, { method: 'POST', body: params });
         if (!res.ok) {
-          throw new Error(
-            `Facebook carousel photo upload failed (${res.status}) for "${imageUrl}": ${await res.text()}`,
-          );
+          throw await facebookApiError('Facebook carousel photo upload', res);
         }
         const data = (await res.json()) as { id: string };
         mediaFbids.push(data.id);
@@ -81,11 +80,7 @@ export function createFacebookCarouselPublishProvider(opts?: {
         method: 'POST',
         body: feedParams,
       });
-      if (!feedRes.ok) {
-        throw new Error(
-          `Facebook carousel post failed (${feedRes.status}): ${await feedRes.text()}`,
-        );
-      }
+      if (!feedRes.ok) throw await facebookApiError('Facebook carousel post', feedRes);
       const feedData = (await feedRes.json()) as { id: string };
       return { postId: feedData.id, url: `https://www.facebook.com/${feedData.id}` };
     },

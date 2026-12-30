@@ -92,9 +92,7 @@ export function createFacebookPublishProvider(opts?: {
       }
 
       const res = await fetchFn(`${FB_API}/${pageId}/videos`, { method: 'POST', body: params });
-      if (!res.ok) {
-        throw new Error(`Facebook publish failed (${res.status}): ${await res.text()}`);
-      }
+      if (!res.ok) throw await facebookApiError('Facebook publish', res);
       const data = (await res.json()) as { id: string };
       return { postId: data.id, url: `https://www.facebook.com/${data.id}` };
     },
@@ -111,36 +109,45 @@ type Page = {
   pollAttempts: number;
 };
 
+// "Temporarily blocked for policies violations": the account or page may not
+// act for hours or days, and trying again can make the block longer.
+const BLOCKED_CODE = 368;
+
 export class FacebookApiError extends Error {
   readonly status: number;
   readonly code?: number;
   readonly subcode?: number;
+  readonly retryable: boolean;
   constructor(message: string, status: number, code?: number, subcode?: number) {
     super(message);
     this.status = status;
     this.code = code;
     this.subcode = subcode;
+    this.retryable = code !== BLOCKED_CODE;
   }
+}
+
+/** The error for a refused Graph call, with Facebook's own codes on it. */
+export async function facebookApiError(what: string, res: Response): Promise<FacebookApiError> {
+  const body = await res.text();
+  let fbError: { code?: number; error_subcode?: number } = {};
+  try {
+    fbError = (JSON.parse(body) as { error?: typeof fbError }).error ?? {};
+  } catch {
+    // not JSON; the raw body is in the message
+  }
+  return new FacebookApiError(
+    `${what} failed (${res.status}): ${body}`,
+    res.status,
+    fbError.code,
+    fbError.error_subcode,
+  );
 }
 
 function reelCall(fetchFn: typeof fetch) {
   return async (step: string, url: string, init: RequestInit) => {
     const res = await fetchFn(url, init);
-    if (!res.ok) {
-      const body = await res.text();
-      let fbError: { code?: number; error_subcode?: number } = {};
-      try {
-        fbError = (JSON.parse(body) as { error?: typeof fbError }).error ?? {};
-      } catch {
-        // not JSON; the raw body is in the message
-      }
-      throw new FacebookApiError(
-        `Facebook reel ${step} failed (${res.status}): ${body}`,
-        res.status,
-        fbError.code,
-        fbError.error_subcode,
-      );
-    }
+    if (!res.ok) throw await facebookApiError(`Facebook reel ${step}`, res);
     return (await res.json()) as Record<string, unknown>;
   };
 }
