@@ -39,7 +39,11 @@ before(async () => {
   await pool.query(`create schema auth; create table auth.users (id uuid primary key);
     create function auth.uid() returns uuid language sql as 'select null::uuid';
     create function auth.jwt() returns jsonb language sql as 'select null::jsonb'`);
-  for (const file of (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort()) {
+  // engine_cron needs pg_cron, pg_net and Vault, which only Supabase has.
+  const files = (await readdir(MIGRATIONS)).filter(
+    (f) => f.endsWith('.sql') && !f.endsWith('_engine_cron.sql'),
+  );
+  for (const file of files.sort()) {
     await pool.query(await readFile(new URL(file, MIGRATIONS), 'utf8'));
   }
   orgId = (await pool.query(`insert into orgs (slug, name) values ('o', 'O') returning id`)).rows[0]
@@ -223,6 +227,36 @@ test('settle: a stopped container settles only its own run', { skip }, async () 
   assert.equal((await settle(run.token)).rowCount, 1);
 });
 
+test('engine_tick_due: only when a run or a held post is due', { skip }, async () => {
+  const due = async () => (await pool.query('select engine_tick_due() due')).rows[0].due;
+  const setRun = (sql: string) => pool.query(`update job_runs set ${sql}`);
+  assert.equal(await due(), false);
+
+  await enqueue(await addJob());
+  assert.equal(await due(), true);
+  await setRun(`run_after = now() + interval '1 minute'`);
+  assert.equal(await due(), false);
+  await setRun(`state = 'running', heartbeat_at = now()`);
+  assert.equal(await due(), false);
+  await setRun(`heartbeat_at = now() - interval '11 minutes'`);
+  assert.equal(await due(), true);
+  await pool.query('delete from job_runs');
+
+  const job = await addJob('awaiting_publish_time');
+  const approve = (publishAt: string) =>
+    pool.query(
+      `insert into artifacts (org_id, job_id, stage_name, kind, url, metadata)
+        values ($1, $2, 'final_review', 'gate-approval', '', jsonb_build_object('publishAt', $3::text))`,
+      [orgId, job, publishAt],
+    );
+  await approve(new Date(Date.now() - 60_000).toISOString());
+  assert.equal(await due(), false, "the VM's own held posts are not ours");
+  await pool.query(`update jobs set runner = 'cloudrun'`);
+  assert.equal(await due(), true);
+  await approve(new Date(Date.now() + 3_600_000).toISOString());
+  assert.equal(await due(), false, 'the latest approval counts');
+});
+
 test('deleting a job removes its runs', { skip }, async () => {
   const job = await addJob();
   await enqueue(job);
@@ -233,7 +267,7 @@ test('deleting a job removes its runs', { skip }, async () => {
 test('only the service role may call the functions', { skip }, async () => {
   const { rows } = await pool.query(`select p.proname, r.rolname
     from pg_proc p cross join pg_roles r
-    where p.proname in ('enqueue_run', 'claim_due_runs', 'settle_dead_runs')
+    where p.proname in ('enqueue_run', 'claim_due_runs', 'settle_dead_runs', 'engine_tick_due')
       and r.rolname in ('anon', 'authenticated')
       and has_function_privilege(r.oid, p.oid, 'execute')`);
   assert.deepEqual(rows, []);
