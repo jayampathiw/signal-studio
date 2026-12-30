@@ -1,5 +1,21 @@
-import type { FailedPayload } from '@signal-studio/core/state';
+import {
+  alertTime,
+  oneLine,
+  sendAlertSafely,
+  type AlertLog,
+  type SendAlert,
+} from '@signal-studio/core/alerts';
 import type { FacebookPageCheck } from '@signal-studio/providers/facebook-page';
+
+export {
+  alertTime,
+  createTelegramSender,
+  formatJobFailed,
+  pingHealthchecks,
+  sendAlertSafely,
+  type JobAlertContext,
+  type SendAlert,
+} from '@signal-studio/core/alerts';
 
 /**
  * News pipeline step 1.5: Telegram messages for things the owner must act
@@ -10,63 +26,6 @@ import type { FacebookPageCheck } from '@signal-studio/providers/facebook-page';
  * cover the worker or the views sync going quiet, through Healthchecks'
  * own Telegram integration.
  */
-
-export type SendAlert = (text: string) => Promise<void>;
-
-export function createTelegramSender(token: string, chatId: string): SendAlert {
-  return async (text) => {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text }),
-    });
-    if (!res.ok) {
-      throw new Error(`Telegram sendMessage failed (${res.status}): ${await res.text()}`);
-    }
-  };
-}
-
-function clock(at: Date, timeZone: string) {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(at);
-}
-
-export function alertTime(at: Date): string {
-  return `${clock(at, 'Europe/Paris')} Paris/Rome · ${clock(at, 'Asia/Kolkata')} IST`;
-}
-
-const oneLine = (s: string, max = 300) => {
-  const line = s.replace(/\s+/g, ' ').trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-};
-
-export type JobAlertContext = {
-  jobId: string;
-  projectSlug?: string;
-  pageRef?: string;
-};
-
-export function formatJobFailed(ctx: JobAlertContext, failure: FailedPayload, at: Date): string {
-  const what =
-    failure.stage === 'publish'
-      ? 'Publish error'
-      : failure.stage === 'qa'
-        ? 'QA failed'
-        : `Job failed at ${failure.stage}`;
-  return [
-    `🔴 ${what}${failure.retryable ? ' (will retry)' : ''}`,
-    `page: ${ctx.pageRef ?? '?'} · project: ${ctx.projectSlug ?? '?'}`,
-    `job: ${ctx.jobId}`,
-    oneLine(failure.error),
-    alertTime(at),
-  ].join('\n');
-}
 
 export const TOKEN_WARN_DAYS = 14;
 
@@ -115,23 +74,7 @@ export function createDeskSyncWatch() {
   };
 }
 
-type Log = { error: (msg: string, meta?: Record<string, unknown>) => void };
-
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-// An alert must never be why a job or tick fails: a send error is only logged.
-export async function sendAlertSafely(
-  send: SendAlert | undefined,
-  text: string | undefined,
-  logger: Log,
-): Promise<void> {
-  if (!send || !text) return;
-  try {
-    await send(text);
-  } catch (err) {
-    logger.error('alert not sent', { error: message(err) });
-  }
-}
 
 // One watched desk sync run: alerts when it has been failing for a day, and
 // pings the views heartbeat only after a clean run.
@@ -143,7 +86,7 @@ export async function runDeskSyncWatched(
     pingViews?: () => Promise<void>;
     now?: () => number;
   },
-  logger: Log,
+  logger: AlertLog,
 ): Promise<void> {
   let error: string | undefined;
   try {
@@ -162,9 +105,4 @@ export async function runDeskSyncWatched(
       logger.error('views heartbeat ping failed', { error: message(err) });
     }
   }
-}
-
-export async function pingHealthchecks(url: string, suffix = ''): Promise<void> {
-  const res = await fetch(`${url.replace(/\/$/, '')}${suffix}`);
-  if (!res.ok) throw new Error(`Healthchecks.io ping failed (${res.status})`);
 }

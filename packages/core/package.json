@@ -14,6 +14,7 @@
   "exports": {
     "./schemas": "./src/schemas/index.ts",
     "./state": "./src/state/index.ts",
+    "./alerts": "./src/alerts.ts",
     "./runner": "./src/runner/index.ts",
     "./resolve": "./src/resolve.ts",
     "./project-guards": "./src/project-guards.ts",

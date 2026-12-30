@@ -3,30 +3,34 @@ import { parseFlags, requireFlag } from './args.ts';
 import { benchCommand } from './commands/bench.ts';
 import { deskSyncCommand } from './commands/desk-sync.ts';
 import { digestCommand } from './commands/digest.ts';
+import { housekeepingCommand } from './commands/housekeeping.ts';
 import { markFailedCommand } from './commands/mark-failed.ts';
 import { musicListCommand, musicSyncCommand } from './commands/music.ts';
 import { renderDubCommand } from './commands/render-dub.ts';
 import { runJob } from './commands/run-job.ts';
 import { runLocal } from './commands/run-local.ts';
+import { runQueuedCommand } from './commands/run-queued.ts';
 import { testAlertCommand } from './commands/test-alert.ts';
 import { uploadCommand } from './commands/upload.ts';
 import { validateCommand } from './commands/validate.ts';
-import { workerCommand } from './commands/worker.ts';
+import { workerCommand, type DubPayload } from './commands/worker.ts';
 import {
   fakeRunLocalDeps,
   realBenchDeps,
   realDeskSyncDeps,
   realDigestDeps,
+  realHousekeepingDeps,
   realMarkFailedDeps,
   realRenderDubDeps,
   realTestAlertDeps,
   realMusicDeps,
   realRunJobDeps,
   realRunLocalDeps,
+  realRunQueuedDeps,
   realUploadDeps,
   realWorkerDeps,
 } from './deps.ts';
-import { createLogger, type LogLevel } from './logger.ts';
+import { createLogger, type Logger, type LogLevel } from './logger.ts';
 
 /**
  * P2.5 — the `ss` CLI's real command set (`validate`, `run-local`,
@@ -37,6 +41,16 @@ import { createLogger, type LogLevel } from './logger.ts';
  * `@signal-studio/db`/`@signal-studio/providers`/the render/template
  * packages without creating the cycle `packages/core` deliberately avoids.
  */
+
+function runDub(logger: Logger) {
+  return async ({ jobId, lang, tracks, scripts, trimSilence }: DubPayload) => {
+    await renderDubCommand(
+      { jobId, lang, tracks, scripts, trimSilence },
+      realRenderDubDeps(),
+      logger,
+    );
+  };
+}
 
 async function main(): Promise<number> {
   const [command, ...rest] = process.argv.slice(2);
@@ -120,20 +134,27 @@ async function main(): Promise<number> {
           releaseIntervalMs: num('release-interval-ms'),
           shutdownTimeoutMs: num('shutdown-timeout-ms'),
         },
-        realWorkerDeps(
+        realWorkerDeps((jobId, mode) => runJob({ jobId, mode }, jobDeps, logger), runDub(logger)),
+        logger,
+      );
+      return 0;
+    }
+
+    case 'run-queued': {
+      const jobDeps = realRunJobDeps();
+      await runQueuedCommand(
+        { runId: requireFlag(flags, 'run'), token: requireFlag(flags, 'token') },
+        realRunQueuedDeps(
           (jobId, mode) => runJob({ jobId, mode }, jobDeps, logger),
-          async ({ jobId, lang, tracks, scripts, trimSilence }) => {
-            await renderDubCommand(
-              { jobId, lang, tracks, scripts, trimSilence },
-              realRenderDubDeps(),
-              logger,
-            );
-          },
+          runDub(logger),
         ),
         logger,
       );
       return 0;
     }
+
+    case 'housekeeping':
+      return housekeepingCommand(realHousekeepingDeps(logger), logger);
 
     case 'digest': {
       await digestCommand({ orgId: requireFlag(flags, 'org') }, realDigestDeps(), logger);
@@ -234,6 +255,8 @@ async function main(): Promise<number> {
           'run-job',
           'upload',
           'worker',
+          'run-queued --run <id> --token <t>',
+          'housekeeping',
           'digest',
           'desk-sync [--days 8]',
           'test-alert',

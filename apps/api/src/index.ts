@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { createTelegramSender, pingHealthchecks } from '@signal-studio/core/alerts';
 import { createEngineClient } from '@signal-studio/db/client';
 import {
   ApiKeysRepo,
@@ -7,17 +8,26 @@ import {
   JobsRepo,
   JobStagesRepo,
   ProjectsRepo,
+  RunsRepo,
   UserOrgsRepo,
 } from '@signal-studio/db/repos';
 
-import { createApp } from './app.ts';
-import { createGithubDispatcher, createQueueDispatcher, type Dispatcher } from './dispatcher.ts';
+import { createApp, type AppDeps } from './app.ts';
+import { createCloudRunStarter, readCloudRunConfig } from './cloud-run.ts';
+import {
+  createCloudRunDispatcher,
+  createGithubDispatcher,
+  createQueueDispatcher,
+  type Dispatcher,
+} from './dispatcher.ts';
 import { createLogger } from './logger.ts';
 import { createErrorReporter } from './sentry.ts';
 import { createStorageProviderFor } from './storage.ts';
+import { tick } from './tick.ts';
 
 const client = createEngineClient();
 const jobsRepo = new JobsRepo(client);
+const projectsRepo = new ProjectsRepo(client);
 const logger = createLogger({
   level: (process.env.LOG_LEVEL as 'debug' | 'info' | 'warn' | 'error' | undefined) ?? 'info',
   json: process.env.LOG_JSON !== 'false',
@@ -33,10 +43,17 @@ const logger = createLogger({
  * `DISPATCH_QUEUE_CONNECTION_STRING` must point at the **same** Postgres
  * `ss worker --connection-string` uses, and `DISPATCH_QUEUE_NAME` must
  * match its `--queue` value, or a dispatched job is sent into a queue
- * nothing is listening on.
+ * nothing is listening on. `cloudrun` queues in Supabase (`job_runs`) and
+ * runs each job as a Cloud Run execution; it also turns on `/internal/*`,
+ * which Supabase's cron calls with `TICK_SECRET`.
  */
-async function createDispatcher(): Promise<Dispatcher> {
+async function createDispatcher(): Promise<{
+  dispatcher: Dispatcher;
+  internal?: AppDeps['internal'];
+}> {
   const mode = process.env.DISPATCH_MODE ?? 'github';
+
+  if (mode === 'cloudrun') return createCloudRun();
 
   if (mode === 'queue') {
     const connectionString = process.env.DISPATCH_QUEUE_CONNECTION_STRING;
@@ -46,14 +63,15 @@ async function createDispatcher(): Promise<Dispatcher> {
     const PgBoss = (await import('pg-boss')).default;
     const boss = new PgBoss(connectionString);
     await boss.start();
-    return createQueueDispatcher({
+    const dispatcher = createQueueDispatcher({
       queue: process.env.DISPATCH_QUEUE_NAME ?? 'render-jobs',
       jobsRepo,
       send: (queue, data) => boss.send(queue, data),
     });
+    return { dispatcher };
   }
 
-  return createGithubDispatcher({
+  const dispatcher = createGithubDispatcher({
     owner: process.env.GITHUB_REPO_OWNER ?? 'jayampathiw',
     repo: process.env.GITHUB_REPO_NAME ?? 'signal-studio',
     workflowFile: 'run-job.yml',
@@ -61,6 +79,49 @@ async function createDispatcher(): Promise<Dispatcher> {
     token: process.env.GITHUB_PAT ?? '',
     jobsRepo,
   });
+  return { dispatcher };
+}
+
+function createCloudRun(): { dispatcher: Dispatcher; internal: AppDeps['internal'] } {
+  const secret = process.env.TICK_SECRET;
+  if (!secret) throw new Error('DISPATCH_MODE=cloudrun requires TICK_SECRET');
+  const { TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_CHAT_ID: chatId } = process.env;
+  const pingUrl = process.env.HC_PING_WORKER || process.env.HEALTHCHECKS_PING_URL;
+  const starter = createCloudRunStarter(readCloudRunConfig());
+  const start = {
+    runsRepo: new RunsRepo(client),
+    starter,
+    limits: {
+      renders: Number(process.env.MAX_RENDERS ?? 2),
+      publishes: Number(process.env.MAX_PUBLISHES ?? 2),
+    },
+    logger,
+  };
+  return {
+    dispatcher: createCloudRunDispatcher({ ...start, jobsRepo }),
+    internal: {
+      secret,
+      startHousekeeping: () => starter.startHousekeeping(),
+      tick: () =>
+        tick({
+          ...start,
+          jobsRepo,
+          createArtifactsRepo: (orgId) => new ArtifactsRepo(client, orgId),
+          alertContext,
+          sendAlert: botToken && chatId ? createTelegramSender(botToken, chatId) : undefined,
+          pingHealthcheck: pingUrl ? () => pingHealthchecks(pingUrl) : undefined,
+        }),
+    },
+  };
+}
+
+async function alertContext(jobId: string) {
+  const job = await jobsRepo.getById(jobId);
+  const project = job && (await projectsRepo.getById(job.project_id));
+  const target =
+    project?.config.publishTargets.find((t) => t.platform === 'facebook') ??
+    project?.config.publishTargets[0];
+  return { jobId, projectSlug: project?.slug, pageRef: target?.credentialRef };
 }
 
 const engineSupabaseUrl = process.env.ENGINE_SUPABASE_URL;
@@ -71,10 +132,10 @@ if (!engineSupabaseUrl || !engineSupabaseAnonKey) {
 
 const app = createApp({
   jobsRepo,
-  projectsRepo: new ProjectsRepo(client),
+  projectsRepo,
   apiKeysRepo: new ApiKeysRepo(client),
   createStorage: createStorageProviderFor,
-  dispatcher: await createDispatcher(),
+  ...(await createDispatcher()),
   createJobStagesRepo: (orgId: string) => new JobStagesRepo(client, orgId),
   createArtifactsRepo: (orgId: string) => new ArtifactsRepo(client, orgId),
   createGenerationAttemptsRepo: () => new GenerationAttemptsRepo(client),

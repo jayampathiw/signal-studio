@@ -32,7 +32,7 @@ const DELETABLE = new Set(['created', 'awaiting_assets', 'failed', 'cancelled'])
  * error message when it can't.
  */
 export async function cancelJob(
-  deps: Pick<AppDeps, 'jobsRepo'>,
+  deps: Pick<AppDeps, 'jobsRepo' | 'dispatcher'>,
   job: JobRow,
 ): Promise<string | null> {
   try {
@@ -41,6 +41,7 @@ export async function cancelJob(
     return `Job is "${job.status}", cannot be cancelled`;
   }
   await deps.jobsRepo.updateStatus(job.id, 'cancelled');
+  await deps.dispatcher.cancel?.(job.id);
   return null;
 }
 

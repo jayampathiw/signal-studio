@@ -1,4 +1,4 @@
-import { toFailedPayload } from '@signal-studio/core/state';
+import { toFailedPayload, type FailedPayload } from '@signal-studio/core/state';
 
 import type { Logger } from '../logger.ts';
 
@@ -150,12 +150,24 @@ export type WorkerDeps = {
   reportError?: (err: unknown, context?: Record<string, unknown>) => void;
 };
 
-export async function handleJob(
+// How one queued job ended, for the queue to act on. `retry` means the same
+// work may succeed later; `cause` is what was thrown.
+export type JobOutcome =
+  | { state: 'done' | 'cancelled'; error?: undefined }
+  | { state: 'failed' | 'retry'; error: FailedPayload; cause: unknown };
+
+// pg-boss's handler: a throw is what makes it retry or dead-letter.
+export async function handleJob(...args: Parameters<typeof runPayload>): Promise<void> {
+  const outcome = await runPayload(...args);
+  if (outcome.state === 'retry') throw outcome.cause;
+}
+
+export async function runPayload(
   payload: JobPayload,
   deps: Pick<WorkerDeps, 'runJob' | 'runDub' | 'heartbeat' | 'reportError'>,
   logger: Logger,
   heartbeatIntervalMs = 30_000,
-): Promise<void> {
+): Promise<JobOutcome> {
   if (payload.mode === 'dub') return handleDub(payload, deps, logger);
   const mode: RunMode = payload.mode === 'publish' ? 'publish' : 'full';
   logger.info('picked up job from queue', { jobId: payload.jobId, mode });
@@ -174,14 +186,16 @@ export async function handleJob(
   try {
     await deps.runJob(payload.jobId, mode);
     logger.info('job completed', { jobId: payload.jobId });
+    return { state: 'done' };
   } catch (err) {
     // The owner cancelled it mid-run (run-job's JobCancelledError): done, not
     // a failure to report or retry.
     if ((err as { cancelled?: boolean } | null)?.cancelled === true) {
       logger.info('job cancelled', { jobId: payload.jobId });
-      return;
+      return { state: 'cancelled' };
     }
-    const { retryable } = toFailedPayload(err, 'worker');
+    const error = toFailedPayload(err, 'worker');
+    const { retryable } = error;
     logger.error('job failed', {
       jobId: payload.jobId,
       error: err instanceof Error ? err.message : String(err),
@@ -189,11 +203,9 @@ export async function handleJob(
     });
     deps.reportError?.(err, { jobId: payload.jobId });
     // A deterministic failure (QA rejected the render, missing asset, bad
-    // manifest) would fail the same way again — complete the queue job
-    // instead of letting pg-boss re-run it. The job row is already `failed`
-    // with its reason.
-    if (!retryable) return;
-    throw err; // let pg-boss's own retry/dead-letter policy decide what happens next
+    // manifest) would fail the same way again, so it isn't retried. The job
+    // row is already `failed` with its reason.
+    return { state: retryable ? 'retry' : 'failed', error, cause: err };
   } finally {
     clearInterval(interval);
   }
@@ -205,13 +217,15 @@ async function handleDub(
   payload: DubPayload,
   deps: Pick<WorkerDeps, 'runDub' | 'reportError'>,
   logger: Logger,
-): Promise<void> {
+): Promise<JobOutcome> {
   logger.info('picked up dub from queue', { jobId: payload.jobId, lang: payload.lang });
   if (!deps.runDub) throw new Error('worker: this worker has no dub support');
   try {
     await deps.runDub(payload);
+    return { state: 'done' };
   } catch (err) {
-    const { retryable } = toFailedPayload(err, 'dub');
+    const error = toFailedPayload(err, 'dub');
+    const { retryable } = error;
     logger.error('dub failed', {
       jobId: payload.jobId,
       lang: payload.lang,
@@ -219,7 +233,7 @@ async function handleDub(
       retryable,
     });
     deps.reportError?.(err, { jobId: payload.jobId, lang: payload.lang });
-    if (retryable) throw err;
+    return { state: retryable ? 'retry' : 'failed', error, cause: err };
   }
 }
 

@@ -1110,3 +1110,32 @@ test('POST /jobs/:id/queue: 400 unless created/awaiting_assets, otherwise queues
   });
   assert.equal(fromAwaitingAssets.status, 200);
 });
+
+test('/internal/*: absent without Cloud Run mode, and refused without the secret', async () => {
+  const post = (app: ReturnType<typeof createApp>, path: string, secret?: string) =>
+    app.request(path, { method: 'POST', headers: secret ? { 'x-tick-secret': secret } : {} });
+  assert.equal((await post(createApp(fakeDeps().deps), '/internal/tick', 's')).status, 404);
+
+  let ticks = 0;
+  let errors: string[] = [];
+  const app = createApp({
+    ...fakeDeps().deps,
+    internal: {
+      secret: 's',
+      tick: async () => {
+        ticks += 1;
+        return { errors };
+      },
+      startHousekeeping: async () => 'exec-1',
+    },
+  });
+  assert.equal((await post(app, '/internal/tick')).status, 401);
+  assert.equal((await post(app, '/internal/housekeeping', 'wrong')).status, 401);
+  assert.equal(ticks, 0);
+  assert.equal((await post(app, '/internal/tick', 's')).status, 200);
+  errors = ['boom'];
+  assert.equal((await post(app, '/internal/tick', 's')).status, 500);
+  assert.deepEqual(await (await post(app, '/internal/housekeeping', 's')).json(), {
+    execution: 'exec-1',
+  });
+});
