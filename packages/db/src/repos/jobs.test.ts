@@ -135,7 +135,7 @@ test('reapStaleRunning: only touches running jobs with a non-null, stale heartbe
   const repo = new JobsRepo(client as never);
 
   const staleBefore = new Date('2026-01-01T00:00:00Z');
-  const reaped = await repo.reapStaleRunning(staleBefore);
+  const reaped = await repo.reapStaleRunning(staleBefore, 'vm');
 
   assert.deepEqual(reaped, [{ id: 'job-1', status: 'failed' }]);
   const update = calls.find((c) => c.method === 'update')!.args[0] as {
@@ -146,11 +146,40 @@ test('reapStaleRunning: only touches running jobs with a non-null, stale heartbe
   assert.equal(update.error.stage, 'worker');
   assert.equal(update.error.retryable, true);
   assert.match(update.error.error, /No worker heartbeat since before 2026-01-01T00:00:00.000Z/);
-  assert.deepEqual(calls.find((c) => c.method === 'eq')?.args, ['status', 'running']);
+  assert.deepEqual(
+    calls.filter((c) => c.method === 'eq').map((c) => c.args),
+    [
+      ['status', 'running'],
+      ['runner', 'vm'],
+    ],
+  );
   assert.deepEqual(calls.find((c) => c.method === 'not')?.args, ['heartbeat_at', 'is', null]);
   assert.deepEqual(calls.find((c) => c.method === 'lt')?.args, [
     'heartbeat_at',
     '2026-01-01T00:00:00.000Z',
+  ]);
+});
+
+test('listByStatus: filters by runner only when one is given', async () => {
+  const eqs: unknown[][] = [];
+  const chain = {
+    select: () => chain,
+    eq: (...args: unknown[]) => {
+      eqs.push(args);
+      return chain;
+    },
+    then: (resolve: (v: unknown) => void) => resolve({ data: [{ id: 'job-1' }], error: null }),
+  };
+  const repo = new JobsRepo({ from: () => chain } as never);
+
+  await repo.listByStatus('delivered');
+  assert.deepEqual(eqs, [['status', 'delivered']]);
+
+  eqs.length = 0;
+  assert.deepEqual(await repo.listByStatus('awaiting_publish_time', 'vm'), [{ id: 'job-1' }]);
+  assert.deepEqual(eqs, [
+    ['status', 'awaiting_publish_time'],
+    ['runner', 'vm'],
   ]);
 });
 
