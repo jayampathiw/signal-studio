@@ -1,4 +1,7 @@
-import type { JobsRepo } from '@signal-studio/db/repos';
+import { RunConflictError, type JobsRepo, type RunsRepo } from '@signal-studio/db/repos';
+
+import { renderSize } from './cloud-run.ts';
+import { startDueRuns, type StartDeps } from './tick.ts';
 
 /**
  * P2.7 — the `github` dispatcher: flips a job `queued` → `dispatched`
@@ -17,6 +20,9 @@ export type Dispatcher = {
   // Track F: an audio-only dub of a finished job, straight onto the queue;
   // the job's own status doesn't change. Queue mode only.
   dispatchDub?(payload: DubDispatch): Promise<void>;
+  // Drops a cancelled job's work that hasn't begun. Cloud Run mode only; the
+  // pg-boss worker checks the job's status when it picks the job up.
+  cancel?(jobId: string): Promise<void>;
 };
 
 export type DubDispatch = {
@@ -126,5 +132,61 @@ export function createQueueDispatcher(opts: QueueDispatcherOptions): Dispatcher 
         );
       }
     },
+  };
+}
+
+/**
+ * The `cloudrun` dispatcher: queues a `job_runs` row together with the
+ * job's `queued -> dispatched`, then starts whatever is due at once instead
+ * of waiting for the next tick. Once the row is in, a failure to start is
+ * only logged: the tick starts it within a minute.
+ */
+export type CloudRunDispatcherOptions = StartDeps & {
+  jobsRepo: Pick<JobsRepo, 'getById'>;
+  runsRepo: RunsRepo;
+  conflictWaitMs?: number;
+};
+
+// A finished run is closed moments after its job reaches a review gate, so
+// an approval that arrives in between waits for it.
+const CONFLICT_TRIES = 5;
+
+export function createCloudRunDispatcher(opts: CloudRunDispatcherOptions): Dispatcher {
+  const { runsRepo, logger } = opts;
+
+  async function enqueue(...args: Parameters<RunsRepo['enqueue']>): Promise<string | null> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await runsRepo.enqueue(...args);
+      } catch (err) {
+        if (!(err instanceof RunConflictError)) throw err;
+        if (attempt === CONFLICT_TRIES) {
+          throw new DispatchError(`job "${args[0]}" already has a run in progress`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, opts.conflictWaitMs ?? 2000));
+      }
+    }
+  }
+
+  async function start(): Promise<void> {
+    try {
+      await startDueRuns(opts);
+    } catch (err) {
+      logger.error('could not start queued runs, the next tick will', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    async dispatch(jobId, mode = 'full') {
+      const job = mode === 'full' ? await opts.jobsRepo.getById(jobId) : null;
+      const size = job ? renderSize(job.manifest) : 'standard';
+      if (await enqueue(jobId, mode, { size })) await start();
+    },
+    async dispatchDub({ jobId, ...payload }) {
+      if (await enqueue(jobId, 'dub', { payload })) await start();
+    },
+    cancel: (jobId) => runsRepo.cancelPending(jobId),
   };
 }

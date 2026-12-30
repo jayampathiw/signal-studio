@@ -1840,6 +1840,7 @@ test('runJob: carousel handler renders N stills (real compileCarousel()), upload
     const statusUpdates: string[] = [];
     const failures: Array<{ stage: string; error: string; retryable: boolean }> = [];
     const artifacts: Array<{ kind: string; url: string }> = [];
+    const stages: string[] = [];
     const publishCalls: Array<{
       platform: string;
       pageRef: string;
@@ -1905,7 +1906,11 @@ test('runJob: carousel handler renders N stills (real compileCarousel()), upload
             artifacts.push({ kind, url });
           },
         }) as never,
-      createStageStore: () => ({}) as never,
+      createStageStore: () =>
+        ({
+          recordStart: async (_jobId: string, stage: string) => void stages.push(`${stage} start`),
+          recordEnd: async (_jobId: string, stage: string) => void stages.push(`${stage} end`),
+        }) as never,
       createStorage: () =>
         ({
           async signedUrl(key: string) {
@@ -1981,6 +1986,7 @@ test('runJob: carousel handler renders N stills (real compileCarousel()), upload
 
     assert.deepEqual(statusUpdates, ['queued', 'dispatched', 'running', 'delivered']);
     assert.equal(artifacts.filter((a) => a.kind === 'image').length, 3);
+    assert.deepEqual(stages, ['publish start', 'publish end']);
     assert.equal(publishCalls.length, 1);
     assert.equal(publishCalls[0].platform, 'facebook');
     assert.equal(publishCalls[0].pageRef, 'TEST');

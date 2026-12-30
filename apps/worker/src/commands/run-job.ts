@@ -27,6 +27,7 @@ import {
 } from '@signal-studio/core/stages/qa';
 import { createTtsStage, type TtsSynthesiser } from '@signal-studio/core/stages/tts';
 import {
+  approvedPublishAt,
   assertJobTransition,
   failureWasLogged,
   GATE_APPROVAL_KIND,
@@ -1436,6 +1437,10 @@ async function runCarouselJob(
       for (const target of project.publishTargets) {
         publishTargets[target.platform] = target.credentialRef;
       }
+      // Marks that posting began, as StageRunner does for videos: a run that
+      // dies after this must not be retried by itself (settle_dead_runs).
+      const stageStore = deps.createStageStore(job.org_id);
+      await stageStore.recordStart(job.id, 'publish');
       for (const platform of job.manifest.publish) {
         const credentialRef = publishTargets[platform];
         if (!credentialRef) {
@@ -1455,6 +1460,7 @@ async function runCarouselJob(
         });
         logger.info(`published ${platform}`, post);
       }
+      await stageStore.recordEnd(job.id, 'publish', { hash: '', status: 'done' });
     }
 
     const afterRender = postRenderGates(resolvedJob.gates);
@@ -1746,17 +1752,6 @@ function coverUrls(artifacts: ArtifactRow[]): Record<string, string> {
     if (platform) covers[platform] = row.url;
   }
   return covers;
-}
-
-/** The publish time from the approval that published (P.8), if any. */
-export function approvedPublishAt(
-  artifacts: Array<{ kind: string; metadata: Record<string, unknown>; created_at: string }>,
-): string | undefined {
-  return [...artifacts]
-    .sort((x, y) => x.created_at.localeCompare(y.created_at))
-    .filter((a) => a.kind === GATE_APPROVAL_KIND && typeof a.metadata.publishAt === 'string')
-    .map((a) => a.metadata.publishAt as string)
-    .at(-1);
 }
 
 // The owner's scheduled time, if it's still ahead. A time that has come

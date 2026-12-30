@@ -23,8 +23,9 @@ import type { Logger } from './logger.ts';
 import { createMcpServer } from './mcp.ts';
 import type { AuthVariables } from './middleware/api-key.ts';
 import { combinedAuth, type CombinedAuthDeps } from './middleware/combined-auth.ts';
-import { queueJob } from './queue.ts';
+import { cancelJob, queueJob } from './queue.ts';
 import type { ReviewMediaDeps } from './review-media.ts';
+import { secretMatches } from './tick.ts';
 
 /**
  * P2.7 — `apps/api` (Hono): `POST /jobs`, `GET /jobs/:id`, `GET /jobs?project=`,
@@ -143,6 +144,12 @@ export type AppDeps = {
   reviewMedia?: ReviewMediaDeps;
   // MCP `get_project`'s live page check — defaults to Graph; tests pass fakes.
   checkFacebookPage?: (pageRef: string) => Promise<FacebookPageCheck>;
+  // Cloud Run mode: what Supabase's cron calls, guarded by its own secret.
+  internal?: {
+    secret: string;
+    tick: () => Promise<{ errors: string[] }>;
+    startHousekeeping: () => Promise<string>;
+  };
 };
 
 export function createApp(deps: AppDeps) {
@@ -205,6 +212,23 @@ export function createApp(deps: AppDeps) {
     }),
     (c) => c.json({ status: 'ok' as const }),
   );
+
+  const { internal } = deps;
+  if (internal) {
+    app.use('/internal/*', async (c, next) => {
+      if (!secretMatches(c.req.header('x-tick-secret'), internal.secret)) {
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+      await next();
+    });
+    app.post('/internal/tick', async (c) => {
+      const result = await internal.tick();
+      return c.json(result, result.errors.length > 0 ? 500 : 200);
+    });
+    app.post('/internal/housekeeping', async (c) =>
+      c.json({ execution: await internal.startHousekeeping() }),
+    );
+  }
 
   // Everything below requires either an API key or a real Supabase Auth
   // session — see combined-auth.ts's own header.
@@ -595,12 +619,8 @@ export function createApp(deps: AppDeps) {
       const { id } = c.req.valid('param');
       const job = await deps.jobsRepo.getById(id);
       if (!job || job.org_id !== orgId) return c.json({ error: 'Job not found' }, 404);
-      try {
-        assertJobTransition(job.status, 'cancelled');
-      } catch {
-        return c.json({ error: `Job is "${job.status}", cannot be cancelled` }, 400);
-      }
-      await deps.jobsRepo.updateStatus(id, 'cancelled');
+      const error = await cancelJob(deps, job);
+      if (error) return c.json({ error }, 400);
       return c.json({ ...job, status: 'cancelled' as JobStatus }, 200);
     },
   );

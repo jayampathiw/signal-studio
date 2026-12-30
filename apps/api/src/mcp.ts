@@ -229,7 +229,7 @@ export function createMcpServer(deps: AppDeps, orgId: string): McpServer {
       }
       if (!deps.dispatcher.dispatchDub) {
         return {
-          content: [{ type: 'text', text: 'Dubs run on the queue worker (DISPATCH_MODE=queue).' }],
+          content: [{ type: 'text', text: 'Dubs need DISPATCH_MODE=queue or cloudrun.' }],
           isError: true,
         };
       }

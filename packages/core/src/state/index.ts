@@ -70,6 +70,17 @@ export const PRE_RENDER_GATES: readonly string[] = ['assets_review'];
 export const GATE_APPROVAL_KIND = 'gate-approval';
 export const ASSETS_PROOF_KIND = 'assets-proof';
 
+/** The publish time from the approval that published (P.8), if any. */
+export function approvedPublishAt(
+  artifacts: Array<{ kind: string; metadata: Record<string, unknown>; created_at: string }>,
+): string | undefined {
+  return [...artifacts]
+    .sort((x, y) => x.created_at.localeCompare(y.created_at))
+    .filter((a) => a.kind === GATE_APPROVAL_KIND && typeof a.metadata.publishAt === 'string')
+    .map((a) => a.metadata.publishAt as string)
+    .at(-1);
+}
+
 export function isPreRenderGate(gate: string): boolean {
   return PRE_RENDER_GATES.includes(gate);
 }

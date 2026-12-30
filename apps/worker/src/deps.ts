@@ -3,13 +3,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { FailedPayload } from '@signal-studio/core/state';
+import { approvedPublishAt, type FailedPayload } from '@signal-studio/core/state';
 import { createEngineClient } from '@signal-studio/db/client';
 import {
   ArtifactsRepo,
   JobsRepo,
   JobStagesRepo,
   ProjectsRepo,
+  RunsRepo,
   type JobRow,
 } from '@signal-studio/db/repos';
 import { createFasterWhisperCaptionsProvider } from '@signal-studio/providers/captions-faster-whisper';
@@ -40,19 +41,23 @@ import {
   pingHealthchecks,
   runDeskSyncWatched,
   sendAlertSafely,
+  type SendAlert,
 } from './alerts.ts';
 import type { BenchDeps } from './commands/bench.ts';
 import { deskSyncCommand, type DeskSyncDeps } from './commands/desk-sync.ts';
 import type { DigestDeps } from './commands/digest.ts';
+import type { HousekeepingDeps } from './commands/housekeeping.ts';
 import type { MarkFailedDeps } from './commands/mark-failed.ts';
 import type { MusicDeps } from './commands/music.ts';
 import type { RenderDubDeps } from './commands/render-dub.ts';
-import { approvedPublishAt, type RunJobDeps } from './commands/run-job.ts';
+import type { RunJobDeps } from './commands/run-job.ts';
 import type { RunLocalDeps } from './commands/run-local.ts';
+import type { RunQueuedDeps } from './commands/run-queued.ts';
 import type { TestAlertDeps } from './commands/test-alert.ts';
 import type { UploadDeps } from './commands/upload.ts';
 import type { BossQueue, WorkerDeps } from './commands/worker.ts';
 import { createConfirmDeskPost, createDeskQuery } from './desk.ts';
+import type { Logger } from './logger.ts';
 import { createCarouselPublishProviderFor, createPublishProviderFor } from './publish.ts';
 import {
   audioDurationSec,
@@ -397,15 +402,64 @@ export function realWorkerDeps(
             logger,
           )
       : undefined,
-    checkPageTokens: sendAlert
-      ? async (logger) => {
-          const now = new Date();
-          for (const pageRef of await facebookPageRefs(projectsRepo)) {
-            const text = formatTokenExpiry(await checkFacebookPage(pageRef), now);
-            await sendAlertSafely(sendAlert, text, logger);
-          }
+    checkPageTokens: realCheckPageTokens(projectsRepo, sendAlert),
+  };
+}
+
+function realCheckPageTokens(
+  projectsRepo: ProjectsRepo,
+  sendAlert: SendAlert | undefined,
+): WorkerDeps['checkPageTokens'] {
+  if (!sendAlert) return undefined;
+  return async (logger) => {
+    const now = new Date();
+    for (const pageRef of await facebookPageRefs(projectsRepo)) {
+      const text = formatTokenExpiry(await checkFacebookPage(pageRef), now);
+      await sendAlertSafely(sendAlert, text, logger);
+    }
+  };
+}
+
+export function realRunQueuedDeps(
+  runJob: WorkerDeps['runJob'],
+  runDub: WorkerDeps['runDub'],
+): RunQueuedDeps {
+  const client = createEngineClient();
+  const jobsRepo = new JobsRepo(client);
+  const projectsRepo = new ProjectsRepo(client);
+  const sendAlert = realSendAlert();
+  return {
+    runsRepo: new RunsRepo(client),
+    runJob,
+    runDub,
+    heartbeat: (jobId: string) => jobsRepo.heartbeat(jobId),
+    reportError: createErrorReporter(process.env.SENTRY_DSN),
+    alertDeadRun: sendAlert
+      ? async (dead) => {
+          const job = await jobsRepo.getById(dead.job_id);
+          if (!job) return;
+          const context = await jobAlertContext(projectsRepo, job);
+          await sendAlertSafely(
+            sendAlert,
+            formatJobFailed(context, dead.error, new Date()),
+            console,
+          );
         }
       : undefined,
+  };
+}
+
+export function realHousekeepingDeps(logger: Logger): HousekeepingDeps {
+  const sendAlert = realSendAlert();
+  const checkPageTokens = realCheckPageTokens(new ProjectsRepo(createEngineClient()), sendAlert);
+  const viewsPingUrl = process.env.HC_PING_VIEWS;
+  return {
+    deskSync: process.env.DESK_DATABASE_URL
+      ? () => deskSyncCommand({ days: 8 }, realDeskSyncDeps(), logger)
+      : undefined,
+    checkPageTokens: checkPageTokens ? () => checkPageTokens(logger) : undefined,
+    sendAlert,
+    pingViews: viewsPingUrl ? () => pingHealthchecks(viewsPingUrl) : undefined,
   };
 }
 
