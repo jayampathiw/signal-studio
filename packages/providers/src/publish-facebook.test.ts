@@ -316,3 +316,19 @@ test('publish-facebook: if Facebook refuses is_ai_generated, the reel still post
   assert.equal(finishes[1]!.get('is_ai_generated'), null);
   assert.equal(result.postId, 'v77');
 });
+
+test('publish-facebook: a block on the account is not retried; other refusals are', async () => {
+  const refusal = (code: number) =>
+    createFacebookPublishProvider({
+      env: { FB_PAGE_ID_EN: '999', FB_ACCESS_TOKEN_EN: 'tok' },
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ error: { message: 'no', code } }), {
+          status: 400,
+        })) as typeof fetch,
+      sleep: async () => {},
+    });
+  for (const args of [reel, { ...reel, reel: false }]) {
+    await assert.rejects(refusal(368).post(args), { code: 368, retryable: false });
+    await assert.rejects(refusal(2).post(args), { code: 2, retryable: true });
+  }
+});
