@@ -13,6 +13,7 @@ REGION=${REGION:-asia-south1}
 OWNER=${OWNER:-jayampathiw}
 # A pull-through copy of ghcr.io: Google fetches the public release image
 # itself, so nothing is copied from here.
+SOURCE="ghcr.io/$OWNER/signal-studio-worker"
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/ghcr/$OWNER/signal-studio-worker"
 API_SA="ss-api@$PROJECT.iam.gserviceaccount.com"
 JOB_SA="ss-job@$PROJECT.iam.gserviceaccount.com"
@@ -76,9 +77,9 @@ secret() {
 }
 
 job() {
-  local name=$1 cpu=$2 memory=$3 timeout=$4 tabs=$5 tag=$6
+  local name=$1 cpu=$2 memory=$3 timeout=$4 tabs=$5 image=$6
   # The queue does its own retries, so Cloud Run must not.
-  g run jobs deploy "$name" --region "$REGION" --image "$IMAGE:$tag" \
+  g run jobs deploy "$name" --region "$REGION" --image "$image" \
     --service-account "$JOB_SA" --cpu "$cpu" --memory "$memory" --task-timeout "$timeout" \
     --max-retries 0 --tasks 1 --set-secrets "$ENV_FILE=$SECRET:latest" \
     --set-env-vars "REMOTION_CONCURRENCY=$tabs" \
@@ -89,16 +90,19 @@ job() {
 }
 
 deploy() {
-  local tag=${1:?image tag}
-  job ss-render 2 8Gi 1h 1 "$tag"
-  job ss-render-long 4 16Gi 6h 3 "$tag"
-  job ss-publish 1 2Gi 15m 1 "$tag"
+  local tag=${1:?image tag} digest image
+  # By digest: the pull-through copy can hold on to an old answer for a tag.
+  digest=$(docker buildx imagetools inspect --raw "$SOURCE:$tag" | sha256sum | cut -d' ' -f1)
+  image="$IMAGE@sha256:$digest"
+  job ss-render 2 8Gi 1h 1 "$image"
+  job ss-render-long 4 16Gi 6h 3 "$image"
+  job ss-publish 1 2Gi 15m 1 "$image"
   # Public address: every route checks an API key, a login or the tick secret.
-  g run deploy ss-api --region "$REGION" --image "$IMAGE:$tag" --service-account "$API_SA" \
+  g run deploy ss-api --region "$REGION" --image "$image" --service-account "$API_SA" \
     --cpu 1 --memory 1Gi --min-instances 0 --max-instances 2 --concurrency 20 --timeout 120 \
     --allow-unauthenticated --set-secrets "$ENV_FILE=$SECRET:latest" \
     --set-env-vars "DISPATCH_MODE=cloudrun,CLOUD_RUN_PROJECT=$PROJECT,CLOUD_RUN_REGION=$REGION" \
-    --command node --args "--env-file=$ENV_FILE,--experimental-strip-types,apps/api/src/index.ts"
+    --command node "--args=--env-file=$ENV_FILE,--experimental-strip-types,apps/api/src/index.ts"
 }
 
 github() {
