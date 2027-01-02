@@ -201,3 +201,8 @@ test('resolveMusicBed: loudness-matches the excerpt to bed_lufs, capping boosts 
     }
   }
 });
+
+test('resolveMusicBed: finds a track by the file name a brand plan uses', async () => {
+  const t = await setup({ music: { file: 'Tension_01.mp3' } });
+  assert.equal((await resolveMusicBed(t.params))?.track?.id, 'tension-01');
+});

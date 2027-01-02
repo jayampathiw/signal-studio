@@ -6,6 +6,7 @@ import { StageRunner, type Job, type JobStageStore } from '@signal-studio/core/r
 import {
   Manifest,
   Project,
+  imageReelDurations,
   type CarouselOutputT,
   type TimelineT,
 } from '@signal-studio/core/schemas';
@@ -14,6 +15,7 @@ import { createTtsStage, type TtsSynthesiser } from '@signal-studio/core/stages/
 import type { CaptionsProvider, WordTimingT } from '@signal-studio/providers/contracts';
 import type { CarouselCompileParams } from '@signal-studio/template-carousel/compile';
 import type { CaseFileCompileParams } from '@signal-studio/template-case-file/compile';
+import type { ImageReelCompileParams } from '@signal-studio/template-image-reel/compile';
 import type {
   ResolvedSceneVo,
   ShortsCompileParams,
@@ -28,6 +30,7 @@ import {
   type CaptionChunkT,
 } from '../caption-words.ts';
 import type { Logger } from '../logger.ts';
+import { measureExcerptLufs } from '../music.ts';
 
 /**
  * P2.5 — `ss run-local --manifest --project --out`: no DB, no queue. Loads a
@@ -78,6 +81,7 @@ export type RunLocalDeps = {
   // needed to provide them.
   compileCaseFile?: (params: CaseFileCompileParams) => TimelineT;
   compileStillsKenburns?: (params: StillsKenburnsCompileParams) => TimelineT;
+  compileImageReel?: (params: ImageReelCompileParams) => TimelineT;
   compileShorts916?: (params: ShortsCompileParams) => TimelineT;
   compileCarousel?: (params: CarouselCompileParams) => CarouselOutputT;
   parseShotlistV2?: (text: string) => ParsedShotlist;
@@ -424,6 +428,58 @@ async function runShorts916Local(
   return { outputs };
 }
 
+// Images come from `stills/<shot.image>`, the track from `music/<music.file>`
+// and the logo from the project's `brand.watermark`, all under the work dir.
+async function runImageReelLocal(
+  manifest: ReturnType<typeof Manifest.parse>,
+  project: ReturnType<typeof Project.parse>,
+  resolvedJob: ReturnType<typeof resolveJob>,
+  opts: RunLocalOptions,
+  deps: RunLocalDeps,
+  logger: Logger,
+  workDir: string,
+  contentId: string,
+): Promise<RunLocalResult> {
+  if (!deps.renderFfmpeg || !deps.compileImageReel) {
+    throw new Error('run-local: image-reel requires deps.renderFfmpeg and deps.compileImageReel');
+  }
+  const imagePaths: Record<string, string> = {};
+  for (const shot of manifest.shots) {
+    if (!shot.image) {
+      throw new Error(`run-local: shot "${shot.id}" needs an image file (source links need a job)`);
+    }
+    imagePaths[shot.id] = path.join(workDir, 'stills', shot.image);
+  }
+
+  let music: ImageReelCompileParams['music'];
+  const { mode, file } = manifest.audio.music;
+  if (mode === 'auto') {
+    if (!file) throw new Error('run-local: image-reel needs music.file (moods need the library)');
+    const musicPath = path.join(workDir, 'music', file);
+    const totalSecs = imageReelDurations(manifest.shots).reduce((a, b) => a + b, 0);
+    const lufs = await measureExcerptLufs(musicPath, totalSecs);
+    music = { path: musicPath, gainDb: project.qa.targetLufs - lufs };
+  }
+
+  const logo = manifest.watermark.logo === false ? undefined : project.brand.watermark;
+  const outputs: Record<string, string> = {};
+  for (const outputId of resolvedJob.outputs) {
+    const timeline = deps.compileImageReel({
+      contentId: `${contentId}_${outputId}`,
+      outputId,
+      manifest,
+      imagePaths,
+      music,
+      watermarkPath: logo && path.join(workDir, logo),
+      watermarkText: project.brand.label,
+    });
+    logger.info(`rendering ${outputId}`, { scenes: timeline.scenes.length });
+    outputs[outputId] = await deps.renderFfmpeg(timeline, { outputDir: opts.outDir });
+    logger.info(`rendered ${outputId}`, { outputPath: outputs[outputId] });
+  }
+  return { outputs };
+}
+
 async function runCarouselLocal(
   manifest: ReturnType<typeof Manifest.parse>,
   opts: RunLocalOptions,
@@ -480,6 +536,17 @@ export async function runLocal(
       return runStillsKenburnsLocal(manifest, resolvedJob, opts, deps, logger, workDir, contentId);
     case 'shorts-916':
       return runShorts916Local(manifest, resolvedJob, opts, deps, logger, workDir, contentId);
+    case 'image-reel':
+      return runImageReelLocal(
+        manifest,
+        project,
+        resolvedJob,
+        opts,
+        deps,
+        logger,
+        workDir,
+        contentId,
+      );
     case 'carousel':
       return runCarouselLocal(manifest, opts, deps, logger, workDir, contentId);
     default:

@@ -1,4 +1,6 @@
 export {
+  IMAGE_REEL_TIMINGS,
+  imageReelDurations,
   Manifest,
   OUTPUT_PLATFORMS,
   SHOT_MOTIONS,
@@ -17,6 +19,7 @@ export {
   KenBurnsOverlay,
   KenBurnsMusicSegment,
   EndCardV2,
+  ReelScene,
   SoundDesign,
   SoundDesignLayer,
   AudioMix,
@@ -28,6 +31,7 @@ export type {
   KenBurnsOverlayT,
   KenBurnsMusicSegmentT,
   EndCardV2T,
+  ReelSceneT,
   SoundDesignLayerT,
   CaptionWordT,
   HighlightBoxT,

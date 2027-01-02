@@ -195,6 +195,9 @@ importers:
       '@signal-studio/template-compilation':
         specifier: workspace:*
         version: link:../../packages/templates/compilation
+      '@signal-studio/template-image-reel':
+        specifier: workspace:*
+        version: link:../../packages/templates/image-reel
       '@signal-studio/template-shorts-916':
         specifier: workspace:*
         version: link:../../packages/templates/shorts-916
@@ -420,6 +423,15 @@ importers:
       '@signal-studio/core':
         specifier: workspace:*
         version: link:../../core
+
+  packages/templates/image-reel:
+    dependencies:
+      '@signal-studio/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@signal-studio/render-ffmpeg':
+        specifier: workspace:*
+        version: link:../../render/ffmpeg
 
   packages/templates/shorts-916:
     dependencies:

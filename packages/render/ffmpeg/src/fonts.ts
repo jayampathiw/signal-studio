@@ -8,3 +8,8 @@ export const BEBAS_FONT = path.resolve(
   import.meta.dirname,
   '../assets/fonts/BebasNeue-Regular.ttf',
 );
+// image-reel's on-screen text (SIL Open Font License).
+export const SANS_BOLD_FONT = path.resolve(
+  import.meta.dirname,
+  '../assets/fonts/LiberationSans-Bold.ttf',
+);

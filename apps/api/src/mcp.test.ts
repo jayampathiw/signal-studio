@@ -737,7 +737,7 @@ test('the create_job examples are valid manifests', () => {
     )._registeredTools.create_job.description,
   );
   const examples = [...description.matchAll(/Example: (\{.*\})$/gm)].map((m) => JSON.parse(m[1]!));
-  assert.equal(examples.length, 2);
+  assert.equal(examples.length, 3);
   for (const example of examples) {
     const result = Manifest.safeParse(example);
     assert.equal(result.success, true, JSON.stringify(!result.success && result.error.issues));

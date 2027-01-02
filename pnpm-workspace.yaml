@@ -21,3 +21,4 @@ packages:
   - 'packages/templates/shorts-916'
   - 'packages/templates/case-file'
   - 'packages/templates/carousel'
+  - 'packages/templates/image-reel'

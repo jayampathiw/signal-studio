@@ -15,6 +15,7 @@ import {
   type ManifestT,
   type TimelineT,
   type ProjectT,
+  imageReelDurations,
 } from '@signal-studio/core/schemas';
 import { createAssetsStage } from '@signal-studio/core/stages/assets';
 import { createPublishStage, type PublishFn } from '@signal-studio/core/stages/publish';
@@ -59,6 +60,7 @@ import type {
   CompilationEpisode,
   CompileParams as CompilationCompileParams,
 } from '@signal-studio/template-compilation/compile';
+import type { ImageReelCompileParams } from '@signal-studio/template-image-reel/compile';
 import type {
   ResolvedSceneVo,
   ShortsCompileParams,
@@ -214,6 +216,8 @@ export type RunJobDeps = {
   ) => TimelineT;
   compileCaseFile: (params: CaseFileCompileParams) => TimelineT;
   compileStillsKenburns: (params: StillsKenburnsCompileParams) => TimelineT;
+  // Optional so deps written before this template still type-check.
+  compileImageReel?: (params: ImageReelCompileParams) => TimelineT;
   compileShorts916: (params: ShortsCompileParams) => TimelineT;
   compileCompilation: (
     episodes: CompilationEpisode[],
@@ -452,11 +456,22 @@ function jobPlatforms(ctx: TemplateHandlerCtx): string[] {
 async function resolveJobMusic(
   ctx: TemplateHandlerCtx,
   shotDurations: Record<string, number>,
+  opts: { bedLufs?: number; maxBoostDb?: number } = {},
 ): Promise<{ path: string; gainDb?: number } | undefined> {
   const { job, project, tmpDir, storage, fetchFn, deps, logger } = ctx;
   const music = await resolveMusicBed({
     jobId: job.id,
-    manifest: job.manifest,
+    manifest:
+      opts.bedLufs === undefined
+        ? job.manifest
+        : {
+            ...job.manifest,
+            audio: {
+              ...job.manifest.audio,
+              music: { ...job.manifest.audio.music, bed_lufs: opts.bedLufs },
+            },
+          },
+    maxBoostDb: opts.maxBoostDb,
     platforms: jobPlatforms(ctx),
     // `project` is the raw DB config, never parsed — a project created
     // without a `brand` block has no `musicBeds` default to fall back on.
@@ -1232,6 +1247,69 @@ const shorts916Handler: TemplateHandler = {
   },
 };
 
+// ---- image-reel ----
+
+// The music is the reel's only sound, so a quiet piano track may need more
+// lift than a bed under a voice does; the renderer's limiter holds the peaks.
+const IMAGE_REEL_MAX_BOOST_DB = 14;
+
+const imageReelHandler: TemplateHandler = {
+  async compileOutputs(ctx) {
+    const { job, resolvedJob, tmpDir, storage, fetchFn, deps, project } = ctx;
+    if (!deps.compileImageReel) throw new Error('run-job: image-reel needs deps.compileImageReel');
+
+    const imagePaths: Record<string, string> = {};
+    for (const shot of job.manifest.shots) {
+      imagePaths[shot.id] = await downloadRawAsset(
+        storage,
+        job.id,
+        shot.id,
+        shot.image!,
+        path.join(tmpDir, 'stills', shot.id),
+        fetchFn,
+      );
+    }
+
+    const secs = imageReelDurations(job.manifest.shots);
+    const bed = await resolveJobMusic(
+      ctx,
+      Object.fromEntries(job.manifest.shots.map((s, i) => [s.id, secs[i]!])),
+      { bedLufs: project.qa.targetLufs, maxBoostDb: IMAGE_REEL_MAX_BOOST_DB },
+    );
+    const { mode, file, mood } = job.manifest.audio.music;
+    if (mode === 'auto' && !bed) {
+      throw new Error(
+        `run-job: image-reel music ${file ? `"${file}"` : `for mood "${mood}"`} could not be loaded (see the music warning in the log); the reel would be silent`,
+      );
+    }
+
+    const watermarkPath =
+      job.manifest.watermark.logo === false ? undefined : await downloadBrandWatermark(ctx);
+    const timelines: Record<string, TimelineT> = {};
+    for (const outputId of resolvedJob.outputs) {
+      timelines[outputId] = {
+        ...deps.compileImageReel({
+          contentId: `${job.id}_${outputId}`,
+          outputId,
+          manifest: job.manifest,
+          imagePaths,
+          music: bed && {
+            path: bed.path,
+            gainDb: bed.gainDb ?? job.manifest.audio.music.gain_db,
+          },
+          watermarkPath,
+          watermarkText: project.brand?.label,
+        }),
+        loudnorm: {
+          targetLufs: project.qa.targetLufs,
+          maxTruePeakDb: project.qa.maxTruePeakDb,
+        },
+      };
+    }
+    return { timelines, engine: 'ffmpeg' };
+  },
+};
+
 // ---- compilation ----
 
 // Ported from `clips-overlay`'s own (unexported) `END_CARD_DURATION_SECS` —
@@ -1360,6 +1438,7 @@ const TEMPLATE_HANDLERS: Record<string, TemplateHandler> = {
   'case-file': caseFileHandler,
   'stills-kenburns': stillsKenburnsHandler,
   'shorts-916': shorts916Handler,
+  'image-reel': imageReelHandler,
   compilation: compilationHandler,
 };
 
@@ -1946,7 +2025,7 @@ async function runLoadedJob(
       throw new Error('run-job: this template needs deps.renderFfmpeg, none was supplied');
     }
     const render = engine === 'ffmpeg' ? deps.renderFfmpeg! : deps.render;
-    const expectedFps = engine === 'ffmpeg' ? FFMPEG_FPS : REMOTION_FPS;
+    const engineFps = engine === 'ffmpeg' ? FFMPEG_FPS : REMOTION_FPS;
 
     // The same runner reruns the template's assets/tts stages before QA and
     // publish (skipped when unchanged), so it must see the shots with their
@@ -2109,7 +2188,7 @@ async function runLoadedJob(
             durationSec: outputExpected[outputId].durationSec,
             width: canonical.width,
             height: canonical.height,
-            fps: expectedFps,
+            fps: timelines[outputId]!.fps ?? engineFps,
             targetLufs: project.qa.targetLufs,
             maxTruePeakDb: project.qa.maxTruePeakDb,
             highlights: outputExpected[outputId].highlights,
