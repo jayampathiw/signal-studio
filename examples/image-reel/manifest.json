@@ -1,0 +1,22 @@
+{
+  "version": "1",
+  "projectRef": "examples-image-reel",
+  "template": "image-reel",
+  "visual": { "mode": "image-reel" },
+  "audio": { "music": { "file": "example.mp3" } },
+  "shots": [
+    {
+      "id": "s1",
+      "image": "s1.png",
+      "durationSecs": 2,
+      "overlay_text": "The first still and its text"
+    },
+    {
+      "id": "s2",
+      "image": "s2.png",
+      "durationSecs": 2,
+      "overlay_text": "A second one,|broken by hand"
+    }
+  ],
+  "outputs": ["fb"]
+}

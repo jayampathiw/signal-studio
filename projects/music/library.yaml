@@ -86,3 +86,203 @@ tracks:
     moods: [hope, relief, positive]
     added: 2026-10-15
     notes: France Aujourd'hui set; licence checked by the owner before download
+  # Vivere in Italia set (2027-01-02). Its moods are the page's own category
+  # names, which no French track carries, so a mood picks from one page's set.
+  # Rescues: Vigili del Fuoco, Soccorso Alpino, Guardia Costiera at work
+  - id: vi-solidarity-heroes-01
+    file: vi-solidarity-heroes-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [solidarity-heroes]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-solidarity-heroes-02
+    file: vi-solidarity-heroes-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [solidarity-heroes]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-solidarity-heroes-03
+    file: vi-solidarity-heroes-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [solidarity-heroes]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-solidarity-heroes-04
+    file: vi-solidarity-heroes-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [solidarity-heroes]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  # Deaths, tributes, disasters with victims
+  - id: vi-emotional-tragedy-01
+    file: vi-emotional-tragedy-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [emotional-tragedy]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-emotional-tragedy-02
+    file: vi-emotional-tragedy-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [emotional-tragedy]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-emotional-tragedy-03
+    file: vi-emotional-tragedy-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [emotional-tragedy]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-emotional-tragedy-04
+    file: vi-emotional-tragedy-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [emotional-tragedy]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  # Rescue still under way, missing people, scams
+  - id: vi-tension-struggle-01
+    file: vi-tension-struggle-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [tension-struggle]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-tension-struggle-02
+    file: vi-tension-struggle-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [tension-struggle]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-tension-struggle-03
+    file: vi-tension-struggle-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [tension-struggle]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-tension-struggle-04
+    file: vi-tension-struggle-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [tension-struggle]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  # After a fire or flood, villages rebuilding, survivors
+  - id: vi-aftermath-resilience-01
+    file: vi-aftermath-resilience-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [aftermath-resilience]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-aftermath-resilience-02
+    file: vi-aftermath-resilience-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [aftermath-resilience]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-aftermath-resilience-03
+    file: vi-aftermath-resilience-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [aftermath-resilience]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-aftermath-resilience-04
+    file: vi-aftermath-resilience-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [aftermath-resilience]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  # Happy endings, people or animals found alive, proud Italian moments
+  - id: vi-hope-relief-01
+    file: vi-hope-relief-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [hope-relief]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-hope-relief-02
+    file: vi-hope-relief-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [hope-relief]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-hope-relief-03
+    file: vi-hope-relief-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [hope-relief]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-hope-relief-04
+    file: vi-hope-relief-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [hope-relief]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  # The Pope, Immacolata, Christmas, Santa Lucia, Befana, village feasts
+  - id: vi-faith-tradition-01
+    file: vi-faith-tradition-01.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [faith-tradition]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-faith-tradition-02
+    file: vi-faith-tradition-02.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [faith-tradition]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-faith-tradition-03
+    file: vi-faith-tradition-03.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [faith-tradition]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner
+  - id: vi-faith-tradition-04
+    file: vi-faith-tradition-04.mp3
+    source: pixabay
+    licence: pixabay-content-license
+    platforms: all
+    moods: [faith-tradition]
+    added: 2027-01-02
+    notes: Vivere in Italia set; licence confirmed by the owner

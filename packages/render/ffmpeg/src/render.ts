@@ -23,6 +23,7 @@ import { buildAudioMix } from './audio-mix.ts';
 import { drawtextText } from './drawtext.ts';
 import { buildEndCardScene } from './end-card.ts';
 import { BEBAS_FONT } from './fonts.ts';
+import { buildImageReel, isImageReel } from './image-reel-render.ts';
 import { applySoundDesign } from './sound-design-mix.ts';
 import { buildStillsScene, buildTextCard } from './stills-render.ts';
 
@@ -55,11 +56,15 @@ const ffmpegEngine = {
     mkdirSync(opts.outputDir, { recursive: true });
     const workDir = path.join(opts.outputDir, `_work_${timeline.contentId}`);
     mkdirSync(workDir, { recursive: true });
-    const format = resolveFormat(timeline.aspectRatio);
+    const base = resolveFormat(timeline.aspectRatio);
+    const format = { ...base, fps: timeline.fps ?? base.fps };
 
     try {
-      const scenePaths: string[] = [];
-      for (const scene of timeline.scenes) {
+      const reelPath = isImageReel(timeline)
+        ? await buildImageReel(timeline, workDir, format, signal)
+        : undefined;
+      const scenePaths: string[] = reelPath ? [reelPath] : [];
+      for (const scene of reelPath ? [] : timeline.scenes) {
         signal?.throwIfAborted();
         if (scene.source?.type === 'video') {
           scenePaths.push(await buildVideoScene(scene, workDir, format, signal));
@@ -196,7 +201,8 @@ const ffmpegEngine = {
         finalPath = wmPath;
       }
 
-      if (timeline.loudnorm && (await hasAudio(finalPath))) {
+      // An image reel's music is already set to its level (see musicFilter).
+      if (timeline.loudnorm && !reelPath && (await hasAudio(finalPath))) {
         const normPath = path.join(workDir, 'loudnorm.mp4');
         const { targetLufs, maxTruePeakDb } = timeline.loudnorm;
         await execFileAsync(

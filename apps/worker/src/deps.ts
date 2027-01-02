@@ -26,6 +26,7 @@ import { compile as compileCarousel } from '@signal-studio/template-carousel/com
 import { compile as compileCaseFile } from '@signal-studio/template-case-file/compile';
 import { compile as compileClipsOverlay } from '@signal-studio/template-clips-overlay/compile';
 import { compile as compileCompilation } from '@signal-studio/template-compilation/compile';
+import { compile as compileImageReel } from '@signal-studio/template-image-reel/compile';
 import { compile as compileShorts916 } from '@signal-studio/template-shorts-916/compile';
 import { compile as compileStillsKenburns } from '@signal-studio/template-stills-kenburns/compile';
 import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
@@ -99,6 +100,7 @@ export function realRunLocalDeps(): RunLocalDeps {
     compileClipsOverlay,
     compileCaseFile,
     compileStillsKenburns,
+    compileImageReel,
     compileShorts916,
     compileCarousel,
     parseShotlistV2,
@@ -139,6 +141,7 @@ export function fakeRunLocalDeps(): RunLocalDeps {
     compileClipsOverlay,
     compileCaseFile,
     compileStillsKenburns,
+    compileImageReel,
     compileShorts916,
     compileCarousel,
     parseShotlistV2,
@@ -170,6 +173,7 @@ export function realRunJobDeps(): RunJobDeps {
     compileClipsOverlay,
     compileCaseFile,
     compileStillsKenburns,
+    compileImageReel,
     compileShorts916,
     compileCompilation,
     compileCarousel,

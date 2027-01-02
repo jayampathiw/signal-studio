@@ -281,3 +281,41 @@ test('Track F: case-file needs its case_file block', () => {
     /manifest.case_file is required/,
   );
 });
+
+function imageReel(shots: Array<Record<string, unknown>>, overrides: Record<string, unknown> = {}) {
+  return {
+    version: '1',
+    projectRef: 'FA_test',
+    template: 'image-reel',
+    visual: { mode: 'image-reel' },
+    outputs: ['fb'],
+    audio: { music: { file: 'solidarity-heroes-soft-epic-02' } },
+    shots: shots.map((s, i) => ({ id: `s${i + 1}`, image: 'a.jpg', overlay_text: 'Texte', ...s })),
+    ...overrides,
+  };
+}
+
+const issuesOf = (manifest: unknown) =>
+  Manifest.safeParse(manifest).error?.issues.map((i) => i.path.join('.')) ?? [];
+
+test('image-reel: 4 and 6 shots need no durations, any other count does', () => {
+  assert.deepEqual(issuesOf(imageReel([{}, {}, {}, {}])), []);
+  assert.deepEqual(issuesOf(imageReel([{}, {}, {}, {}, {}, {}])), []);
+  assert.deepEqual(issuesOf(imageReel([{}, { durationSecs: 5 }])), ['shots.0.durationSecs']);
+  assert.deepEqual(issuesOf(imageReel([{ durationSecs: 4 }, { durationSecs: 5 }])), []);
+});
+
+test('image-reel: refuses what it would silently leave out', () => {
+  const rest = [{}, {}, {}];
+  assert.deepEqual(issuesOf(imageReel([{ image: undefined, clip: 'a.mp4' }, ...rest])), [
+    'shots.0.source',
+  ]);
+  assert.deepEqual(issuesOf(imageReel([{ voiceover_text: 'Bonjour.' }, ...rest])), [
+    'shots.0.voiceover_text',
+  ]);
+  assert.deepEqual(issuesOf(imageReel([{ overlay_text: 'a|b|c' }, ...rest])), [
+    'shots.0.overlay_text',
+  ]);
+  assert.deepEqual(issuesOf(imageReel([{}, ...rest], { audio: {} })), ['audio.music']);
+  assert.deepEqual(issuesOf(imageReel([{}, ...rest], { audio: { music: { mode: 'none' } } })), []);
+});

@@ -40,6 +40,7 @@ COPY packages/templates/stills-kenburns/package.json packages/templates/stills-k
 COPY packages/templates/shorts-916/package.json packages/templates/shorts-916/package.json
 COPY packages/templates/case-file/package.json packages/templates/case-file/package.json
 COPY packages/templates/carousel/package.json packages/templates/carousel/package.json
+COPY packages/templates/image-reel/package.json packages/templates/image-reel/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/api/package.json apps/api/package.json
 # ^ Real bug caught by actually running `ss run-local` inside this image for

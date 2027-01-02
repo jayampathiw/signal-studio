@@ -31,6 +31,8 @@ export type ResolveMusicParams = {
   // How much of the track the video plays — the part whose loudness counts.
   excerptSecs: number;
   measureLoudness?: (filePath: string, seconds: number) => Promise<number>;
+  // Overrides MAX_BOOST_DB for a track that is the video's only sound.
+  maxBoostDb?: number;
 };
 
 // `gainDb` is set only for a loudness-matched library track; otherwise the
@@ -67,6 +69,13 @@ export async function measureExcerptLufs(filePath: string, seconds: number): Pro
 
 const isRemoteUrl = (p: string) => /^https?:\/\//i.test(p);
 
+function trackIdFromFile(file: string): string {
+  return file
+    .replace(/\.[a-z0-9]{2,4}$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-');
+}
+
 /**
  * Track A (ADR-002) — turns `manifest.audio.music` into a local file (or a
  * URL) the render can mix in. Never throws: a missing library, an unknown
@@ -98,7 +107,10 @@ export async function resolveMusicBed(p: ResolveMusicParams): Promise<ResolvedMu
     let track: LibraryTrackT | undefined;
     let pickMeta: Record<string, unknown> = {};
     if (music.file) {
-      track = library.tracks.find((t) => t.id === music.file);
+      // By library id, or by the file name the brand plans use
+      // ("Solidarity_Heroes_Soft_Epic_02.mp3").
+      const id = trackIdFromFile(music.file);
+      track = library.tracks.find((t) => t.id === music.file || t.id === id);
       if (!track) {
         p.logger.warn('music: requested track id not in the library — rendering without music', {
           jobId: p.jobId,
@@ -174,7 +186,10 @@ async function matchLoudness(
       });
       return undefined;
     }
-    const gainDb = Math.min(p.manifest.audio.music.bed_lufs - excerptLufs, MAX_BOOST_DB);
+    const gainDb = Math.min(
+      p.manifest.audio.music.bed_lufs - excerptLufs,
+      p.maxBoostDb ?? MAX_BOOST_DB,
+    );
     return { gainDb: Math.round(gainDb * 10) / 10, excerptLufs };
   } catch (err) {
     p.logger.warn('music: loudness measurement failed — using gain_db', {

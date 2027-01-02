@@ -49,6 +49,8 @@ export const CaseMeta = z.object({
 export const MusicTrack = z.object({
   path: z.string(),
   fadeOutSecs: z.number(),
+  // image-reel (render-ffmpeg): fade up from silence, seconds.
+  fadeInSecs: z.number().optional(),
   // Ducks under any active narration window, per the same ramped-gain
   // behavior the pilot bridge's Post/Compilation compositions implement.
   duckUnderVoice: z.boolean().default(true),
@@ -191,6 +193,20 @@ export const SoundDesign = z.object({
   layers: z.array(SoundDesignLayer),
 });
 
+// image-reel: a whole scene is one still with a slow linear push and its text,
+// already broken into lines and sized by `compile()`.
+export const ReelScene = z.object({
+  imagePath: z.string(),
+  zoomTo: z.number().min(1),
+  text: z
+    .object({
+      lines: z.array(z.string()).min(1).max(2),
+      fontSize: z.number().positive(),
+      y: z.number().min(0),
+    })
+    .optional(),
+});
+
 export const TimelineScene = z.object({
   id: z.string(),
   durationSecs: z.number().positive(),
@@ -254,6 +270,7 @@ export const TimelineScene = z.object({
   // practice (the render engine checks `cuts` first, so this only takes
   // effect on scenes with no `cuts`).
   endCard: EndCardV2.optional(),
+  reel: ReelScene.optional(),
   // Track F (case-file): pinned overlays above the scene (outside any zoom),
   // the per-shot AI badge text, and a still's Ken Burns preset.
   aiLabel: z.string().optional(),
@@ -303,6 +320,8 @@ export const Timeline = z.object({
   cta: CtaOverlay.optional(),
   watermark: Watermark.optional(),
   template: z.string().default('news-card'),
+  // render-ffmpeg's frame rate; unset keeps its own default (25).
+  fps: z.number().int().positive().optional(),
   caseMeta: CaseMeta.optional(),
   // Which manifest output variant (e.g. 'fb', 'ig') this timeline instance
   // was resolved for, when a manifest declares more than one.
@@ -336,6 +355,7 @@ export type KenBurnsOverlayT = z.infer<typeof KenBurnsOverlay>;
 export type KenBurnsMusicSegmentT = z.infer<typeof KenBurnsMusicSegment>;
 export type SoundDesignLayerT = z.infer<typeof SoundDesignLayer>;
 export type EndCardV2T = z.infer<typeof EndCardV2>;
+export type ReelSceneT = z.infer<typeof ReelScene>;
 export type CaptionWordT = z.infer<typeof CaptionWord>;
 export type HighlightBoxT = z.infer<typeof HighlightBox>;
 export type CaseMetaT = z.infer<typeof CaseMeta>;

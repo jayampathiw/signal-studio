@@ -11,6 +11,7 @@ import { compile as compileCarousel } from '@signal-studio/template-carousel/com
 import { compile as compileCaseFile } from '@signal-studio/template-case-file/compile';
 import { compile as compileClipsOverlay } from '@signal-studio/template-clips-overlay/compile';
 import { compile as compileCompilation } from '@signal-studio/template-compilation/compile';
+import { compile as compileImageReel } from '@signal-studio/template-image-reel/compile';
 import { compile as compileShorts916 } from '@signal-studio/template-shorts-916/compile';
 import { compile as compileStillsKenburns } from '@signal-studio/template-stills-kenburns/compile';
 import { parseShotlistText as parseShotlistV2 } from '@signal-studio/template-stills-kenburns/parsers/parse-shotlist-v2';
@@ -3126,4 +3127,88 @@ test('withYoutubeExtras: long-form vs Short, the job settings, and the .srt only
   assert.equal(short.youtube?.captions, undefined);
   // An .srt exists but the job didn't ask to upload it.
   assert.equal(withYoutubeExtras(base, manifest(), longForm).youtube?.captions, undefined);
+});
+
+async function imageReelDeps(workDir: string, library: unknown) {
+  const stillPath = path.join(workDir, 'still.jpg');
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=blue:s=1080x1920',
+    '-frames:v',
+    '1',
+    stillPath,
+  ]);
+  const musicPath = path.join(workDir, 'music.mp3');
+  await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=duration=3', musicPath]);
+  const deps = fakeDeps(stillPath, {
+    template: 'image-reel',
+    visual: { mode: 'image-reel' },
+    end_card: undefined,
+    gates: ['final_review'],
+    audio: { music: { file: 'Solidarity_Heroes_Soft_Epic_02.mp3' } },
+    shots: ['s1', 's2', 's3', 's4'].map((id) => ({
+      id,
+      source: { url: `https://drive.google.com/file/d/${id}/view?usp=sharing` },
+      overlay_text: 'Il est entré dans la maison',
+    })),
+  });
+  const fetchFn = deps.fetchFn!;
+  deps.fetchFn = (async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith('music/library.json')) return new Response(JSON.stringify(library));
+    if (/music\/.*\.mp3$/.test(String(url))) return new Response(await readFile(musicPath));
+    return fetchFn(url, init);
+  }) as typeof fetch;
+  deps.compileImageReel = compileImageReel;
+  deps.renderFfmpeg = deps.render;
+  const measure = deps.measureVideo;
+  deps.measureVideo = async (p) => ({ ...(await measure(p)), fps: 30 });
+  return deps;
+}
+
+test('runJob: image-reel takes one linked image per shot and the named track', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const deps = await imageReelDeps(workDir, {
+      version: 1,
+      tracks: [
+        {
+          id: 'solidarity-heroes-soft-epic-02',
+          file: 'solidarity-heroes-soft-epic-02.mp3',
+          source: 'pixabay',
+          licence: 'pixabay-content-license',
+        },
+      ],
+    });
+    let compiled: Parameters<typeof compileImageReel>[0] | undefined;
+    deps.compileImageReel = (params) => {
+      compiled = params;
+      return compileImageReel(params);
+    };
+
+    await runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' }));
+
+    assert.deepEqual(deps.failures, []);
+    assert.equal(deps.statusUpdates.at(-1), 'awaiting_review:final_review');
+    assert.deepEqual(Object.keys(compiled!.imagePaths), ['s1', 's2', 's3', 's4']);
+    assert.match(compiled!.music!.path, /solidarity-heroes-soft-epic-02\.mp3$/);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('runJob: image-reel fails rather than render silent when its track is missing', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'run-job-test-'));
+  try {
+    const deps = await imageReelDeps(workDir, { version: 1, tracks: [] });
+    await assert.rejects(
+      runJob({ jobId: 'job-1' }, deps, createLogger({ level: 'error' })),
+      /Solidarity_Heroes_Soft_Epic_02\.mp3.*could not be loaded/,
+    );
+    assert.equal(deps.statusUpdates.at(-1), 'failed');
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
 });

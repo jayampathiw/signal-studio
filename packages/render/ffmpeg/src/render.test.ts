@@ -206,3 +206,90 @@ test('render-ffmpeg: an aborted signal stops a clip render mid-way', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// An image reel: exact scene lengths at 30 fps, its own music level kept (no
+// loudness pass pulling the fades back up), text drawn in the top third.
+test('render-ffmpeg: an image reel has exact frames, its text and its music', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'render-ffmpeg-reel-'));
+  try {
+    const still = path.join(dir, 'still.png');
+    const music = path.join(dir, 'music.wav');
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=0x202030:s=1530x2720',
+      '-frames:v',
+      '1',
+      still,
+    ]);
+    // Shorter than the reel, so it also has to loop.
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:duration=1',
+      '-af',
+      'volume=-6dB',
+      music,
+    ]);
+    const scene = (id: string, durationSecs: number, text?: string) => ({
+      id,
+      durationSecs,
+      sceneType: 'shot' as const,
+      playbackRate: 1,
+      trimInSec: 0,
+      sourceMuted: false,
+      reel: {
+        imagePath: still,
+        zoomTo: 1.08,
+        ...(text ? { text: { lines: [text, "L'été à 100%"], fontSize: 92, y: 180 } } : {}),
+      },
+    });
+    const timeline: TimelineT = {
+      contentId: 'reel_fb',
+      aspectRatio: '9:16',
+      template: 'image-reel',
+      outputId: 'fb',
+      fps: 30,
+      scenes: [scene('s1', 1.1, "Il est entré: l'eau"), scene('s2', 0.9)],
+      music: { path: music, gainDb: 0, fadeInSecs: 0.2, fadeOutSecs: 0.5, duckUnderVoice: false },
+      loudnorm: { targetLufs: -14, maxTruePeakDb: -1 },
+    };
+    const out = await ffmpegEngine.render(timeline, { outputDir: path.join(dir, 'out') });
+
+    const info = await probe(out);
+    const video = info.streams.find((s) => s.codec_type === 'video')!;
+    assert.deepEqual([video.width, video.height, video.r_frame_rate], [1080, 1920, '30/1']);
+    assert.ok(Math.abs(Number(info.format.duration) - 2) < 0.05, info.format.duration);
+
+    const brightest = async (atSec: number) => {
+      const { stdout } = await execFileAsync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-ss',
+          String(atSec),
+          '-i',
+          out,
+          '-frames:v',
+          '1',
+          '-vf',
+          'crop=1080:400:0:150,format=gray',
+          '-f',
+          'rawvideo',
+          '-',
+        ],
+        { encoding: 'buffer', maxBuffer: 1024 * 1024 },
+      );
+      return stdout.reduce((max, v) => Math.max(max, v), 0);
+    };
+    assert.ok((await brightest(0.5)) > 220, 'text is drawn on the first scene');
+    assert.ok((await brightest(1.5)) < 80, 'the second scene has no text');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

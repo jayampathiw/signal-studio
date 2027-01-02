@@ -148,6 +148,8 @@ export const Shot = z.object({
   // case-file: the first shot's title — a navy band in the top third for the
   // first 3 s; 7 words max, refused on any later shot (overlay_in_s/out_s
   // are ignored there).
+  // image-reel: the scene's text, up for the whole scene on one or two lines;
+  // `|` sets the line break, otherwise it breaks where the lines balance.
   overlay_text: z.string().min(1).max(120).optional(),
   overlay_in_s: z.number().min(0).default(0.4),
   overlay_out_s: z.number().min(0).optional(),
@@ -172,7 +174,7 @@ export const Shot = z.object({
   // `visual` is CaseFile.tsx's own data-viz card config (`pointerCard`,
   // `counter`, ...), passed through to the timeline untouched.
   // clips-overlay also reads `durationSecs` as the shot's exact screen
-  // length (never longer than its clip).
+  // length (never longer than its clip); image-reel as the scene's length.
   durationSecs: z.number().positive().optional(),
   // clips-overlay: a narrated shot ends just after its voiceover (`vo`, the
   // default when it has one) or plays its whole clip (`clip`).
@@ -306,7 +308,20 @@ export const VISUAL_MODES = [
   'shorts-916',
   'compilation',
   'carousel',
+  'image-reel',
 ] as const;
+
+// image-reel: seconds per scene for the two reel lengths the news pages use
+// (34 s and 19 s). Any other number of shots sets durationSecs on each.
+export const IMAGE_REEL_TIMINGS: Record<number, number[]> = {
+  4: [4.5, 4.5, 5, 5],
+  6: [5.5, 5.5, 5.7, 5.7, 5.6, 6],
+};
+
+export function imageReelDurations(shots: Array<{ durationSecs?: number }>): number[] {
+  const preset = IMAGE_REEL_TIMINGS[shots.length];
+  return shots.map((s, i) => s.durationSecs ?? preset?.[i] ?? NaN);
+}
 
 export const Visual = z.object({
   // Which template renders the job; `template` must name the same one.
@@ -709,6 +724,8 @@ export const Manifest = z
       });
     }
 
+    if (manifest.visual.mode === 'image-reel') checkImageReel(manifest, ctx);
+
     checkTrackF(manifest, ctx);
 
     // A scene's image names a key of shorts916.images (an uploaded file) or a
@@ -761,9 +778,48 @@ type ManifestShape = {
   shots: Array<z.infer<typeof Shot>>;
   audio: z.infer<typeof ManifestAudio>;
   outputs: string[];
+  end_card?: z.infer<typeof EndCard>;
   case_file?: z.infer<typeof CaseFileConfig>;
   captions_burned?: Record<string, boolean>;
 };
+
+// image-reel: one still per shot, text and music, no voice. A missing text or
+// music source used to render as a silent, wordless reel (the 2026-12-24
+// shorts-916 jobs), so what the template can't draw or play is refused here.
+function checkImageReel(manifest: ManifestShape, ctx: z.RefinementCtx) {
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+
+  const durations = imageReelDurations(manifest.shots);
+  manifest.shots.forEach((shot, i) => {
+    if (shot.clip || (!shot.image && !shot.source)) {
+      issue(['shots', i, 'source'], 'image-reel takes one image per shot (source.url or image)');
+    }
+    if (shot.voiceover_text) {
+      issue(
+        ['shots', i, 'voiceover_text'],
+        'image-reel has no narration; put on-screen text in overlay_text, or use shorts-916',
+      );
+    }
+    if (Number.isNaN(durations[i])) {
+      issue(
+        ['shots', i, 'durationSecs'],
+        `durationSecs is required (only ${Object.keys(IMAGE_REEL_TIMINGS).join('- and ')}-shot reels have preset timings)`,
+      );
+    }
+    if ((shot.overlay_text?.split('|').length ?? 0) > 2) {
+      issue(['shots', i, 'overlay_text'], 'overlay_text takes at most two lines (one "|")');
+    }
+  });
+  if (manifest.end_card) issue(['end_card'], 'image-reel has no end card');
+  const { mode, file, mood } = manifest.audio.music;
+  if (mode === 'auto' && !file && !mood) {
+    issue(
+      ['audio', 'music'],
+      'image-reel has no other sound: set music.file (a library track) or music.mood, or music.mode "none" for a silent reel',
+    );
+  }
+}
 
 // Track F rules: the football documentary fields are case-file only, a
 // `tacticalPitch` visual is checked strictly here (not mid-render), music
